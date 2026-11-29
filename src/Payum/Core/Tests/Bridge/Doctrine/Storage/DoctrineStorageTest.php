@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Payum\Core\Tests\Bridge\Doctrine\Storage;
 
+use Doctrine\Persistence\Mapping\ClassMetadata;
 use Doctrine\Persistence\ObjectManager;
 use Doctrine\Persistence\ObjectRepository;
 use Payum\Core\Bridge\Doctrine\Storage\DoctrineStorage;
@@ -116,6 +117,43 @@ final class DoctrineStorageTest extends TestCase
         $actualModel = $storage->find($expectedModelId);
 
         $this->assertSame($expectedFoundModel, $actualModel);
+    }
+
+    public function testShouldIdentifyProxyByItsMappedClass(): void
+    {
+        $proxy = new class() extends TestModel {
+        };
+
+        $metadataMock = $this->createMock(ClassMetadata::class);
+        $metadataMock
+            ->method('getIdentifierValues')
+            ->with($this->identicalTo($proxy))
+            ->willReturn([
+                'id' => 123,
+            ])
+        ;
+        $metadataMock
+            ->method('getName')
+            ->willReturn(TestModel::class)
+        ;
+
+        $objectManagerMock = $this->createObjectManagerMock();
+        $objectManagerMock
+            ->expects($this->once())
+            ->method('getClassMetadata')
+            ->with($proxy::class)
+            ->willReturn($metadataMock)
+        ;
+
+        $storage = new DoctrineStorage(
+            $objectManagerMock,
+            TestModel::class
+        );
+
+        $identity = $storage->identify($proxy);
+
+        $this->assertSame(TestModel::class, $identity->getClass());
+        $this->assertSame(123, $identity->getId());
     }
 
     /**
