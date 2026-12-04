@@ -77,7 +77,9 @@ final class SubscriptionGatewayDocsTest extends TestCase
     protected function setUp(): void
     {
         $this->server = $_SERVER;
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         DocsSubscriptionApi::reset();
 
         $this->payum = $this->buildPayum(new PayumBuilder());

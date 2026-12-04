@@ -63,8 +63,10 @@ final class SubscriptionDocsTest extends TestCase
     protected function setUp(): void
     {
         $this->server = $_SERVER;
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
-        $_SERVER['SCRIPT_NAME'] = '/prepare.php';
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+            'SCRIPT_NAME' => '/prepare.php',
+        ];
 
         $this->mailer = new DocsSubscriptionMailer();
         $this->payum = $this->buildPayum(new OfflineConfig());
