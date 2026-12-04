@@ -43,7 +43,7 @@ use Payum\Core\Storage\StorageInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\LockInterface;
+use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class CapabilityGuardMiddlewareTest extends TestCase
@@ -147,7 +147,7 @@ final class CapabilityGuardMiddlewareTest extends TestCase
                 parent::__construct($store);
             }
 
-            public function createLock(string $resource, ?float $ttl = 300.0, bool $autoRelease = true): LockInterface
+            public function createLock(string $resource, ?float $ttl = 300.0, bool $autoRelease = true): SharedLockInterface
             {
                 $this->log[] = 'lock';
 
