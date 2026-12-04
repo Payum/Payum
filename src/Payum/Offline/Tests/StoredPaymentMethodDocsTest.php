@@ -44,8 +44,10 @@ final class StoredPaymentMethodDocsTest extends TestCase
 
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
-        $_SERVER['SCRIPT_NAME'] = '/prepare.php';
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+            'SCRIPT_NAME' => '/prepare.php',
+        ];
 
         $this->dispatcher = new EventDispatcher();
         $this->payum = (new PayumBuilder())

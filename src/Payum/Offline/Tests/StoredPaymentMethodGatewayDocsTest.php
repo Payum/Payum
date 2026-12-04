@@ -60,7 +60,9 @@ final class StoredPaymentMethodGatewayDocsTest extends TestCase
 
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         DocsAcmeApi::$requests = [];
         DocsAcmeApi::$setupConfirmed = false;
         DocsAcmeNotifyHandler::$reference = null;
