@@ -1,0 +1,43 @@
+{
+    "name": "payum/nano",
+    "type": "library",
+    "description": "The Payum extension. Nano (XNO) payments, confirmed by reading a Nano node.",
+    "keywords": [
+        "payment",
+        "nano",
+        "xno",
+        "cryptocurrency"
+    ],
+    "homepage": "https://payum.dev",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Kotlyar Maksim",
+            "email": "kotlyar.maksim@gmail.com"
+        },
+        {
+            "name":     "Payum project",
+            "homepage": "https://payum.dev/"
+        },
+        {
+            "name":     "Community contributions",
+            "homepage": "https://github.com/Payum/Payum/contributors"
+        }
+    ],
+    "require": {
+        "php": "^8.1",
+        "payum/core": "2.0.x-dev"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.5",
+        "php-http/mock-client": "^1.0",
+        "nyholm/psr7": "^1.8"
+    },
+    "config": {
+        "bin-dir": "bin"
+    },
+    "autoload": {
+        "psr-0": { "Payum\\Nano": "" }
+    },
+    "target-dir": "Payum/Nano"
+}

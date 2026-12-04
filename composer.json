@@ -117,6 +117,7 @@
         "payum/be2bill": "self.version",
         "payum/payex": "self.version",
         "payum/offline": "self.version",
+        "payum/nano": "self.version",
         "payum/stripe": "self.version",
         "payum/sofort": "self.version"
     },
