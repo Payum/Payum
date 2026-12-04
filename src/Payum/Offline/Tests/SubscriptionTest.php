@@ -50,8 +50,10 @@ final class SubscriptionTest extends TestCase
     protected function setUp(): void
     {
         $this->server = $_SERVER;
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
-        $_SERVER['SCRIPT_NAME'] = '/prepare.php';
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+            'SCRIPT_NAME' => '/prepare.php',
+        ];
 
         $this->now = new DateTimeImmutable('2026-11-21 10:00:00');
         $now = $this->now;
