@@ -58,6 +58,10 @@
 * [Upgrade from 1.x](upgrading.md)
 * [Migrate a gateway from 1.x](gateways/migrating-from-v1.md)
 
+## AI
+
+* [Use Payum with an AI coding agent](ai/agent-skills.md)
+
 ## More
 
 * [Frameworks and e-commerce integration](frameworks-and-e-commerce-integration.md)
