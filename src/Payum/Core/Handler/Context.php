@@ -10,21 +10,36 @@ use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\Command\AuthorizeCommand;
 use Payum\Core\Command\CancelCommand;
 use Payum\Core\Command\CaptureCommand;
+use Payum\Core\Command\ChargeReason;
 use Payum\Core\Command\CommandInterface;
+use Payum\Core\Command\DeletePaymentMethodCommand;
 use Payum\Core\Command\HasAmount;
+use Payum\Core\Command\Initiator;
 use Payum\Core\Command\PayoutCommand;
 use Payum\Core\Command\RefundCommand;
+use Payum\Core\Command\SavePaymentMethodCommand;
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Gateway as Executor;
 use Payum\Core\Gateway\GatewayInterface;
+use Payum\Core\Middleware\SubjectIdentity;
+use Payum\Core\Model\CustomerAwareInterface;
+use Payum\Core\Model\CustomerInterface;
 use Payum\Core\Model\PaymentInterface;
 use Payum\Core\Model\PayoutInterface;
+use Payum\Core\Model\StatusAwareInterface;
+use Payum\Core\Model\StoredPaymentMethodAwareInterface;
+use Payum\Core\Model\StoredPaymentMethodInterface;
 use Payum\Core\Model\SubjectInterface;
 use Payum\Core\Money\Amount;
+use Payum\Core\Reference\MerchantReference;
+use Payum\Core\Reference\ReferenceIndexInterface;
+use Payum\Core\Registry\StorageRegistryInterface;
+use Payum\Core\Result\PaymentStatus;
 use Payum\Core\Result\Result;
 use Payum\Core\Security\TokenInterface;
 use Payum\Core\Security\TokenIssuerInterface;
 use Payum\Core\Security\TokenPurpose;
+use Payum\Core\Storage\IdentityInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -55,6 +70,8 @@ final class Context
      * @param SubjectInterface|(Closure(): ?SubjectInterface)|null $subject a closure is called once, when the subject is
      *                                                                   first asked for
      * @param list<self> $previous the enclosing executions, when a handler dispatches a sub-command
+     * @param StorageRegistryInterface<object>|null $storages
+     * @param IdentityInterface|null $resolvedIdentity the stored subject a webhook named, loaded through $subject
      */
     public function __construct(
         private readonly Executor $executor,
@@ -66,6 +83,9 @@ final class Context
         private readonly ?TokenInterface $token = null,
         private readonly array $previous = [],
         private readonly ?string $gatewayName = null,
+        private readonly ?ReferenceIndexInterface $references = null,
+        private readonly ?StorageRegistryInterface $storages = null,
+        private readonly ?IdentityInterface $resolvedIdentity = null,
     ) {
     }
 
@@ -147,7 +167,9 @@ final class Context
             $command instanceof AuthorizeCommand,
             $command instanceof RefundCommand,
             $command instanceof CancelCommand,
-            $command instanceof PayoutCommand => $command->idempotencyKey,
+            $command instanceof PayoutCommand,
+            $command instanceof SavePaymentMethodCommand,
+            $command instanceof DeletePaymentMethodCommand => $command->idempotencyKey,
             default => null,
         };
     }
@@ -260,6 +282,83 @@ final class Context
         return $this->token;
     }
 
+    public function customer(): ?CustomerInterface
+    {
+        $subject = $this->subject();
+
+        return match (true) {
+            $subject instanceof CustomerInterface => $subject,
+            $subject instanceof CustomerAwareInterface => $subject->getCustomer(),
+            default => null,
+        };
+    }
+
+    public function storedPaymentMethod(): ?StoredPaymentMethodInterface
+    {
+        $subject = $this->subject();
+
+        return match (true) {
+            $subject instanceof StoredPaymentMethodInterface => $subject,
+            $subject instanceof StoredPaymentMethodAwareInterface => $subject->getStoredPaymentMethod(),
+            default => null,
+        };
+    }
+
+    /**
+     * How a charge on a stored payment method is classified for the card networks. Null when there is no
+     * stored method, or the command neither charges nor saves one.
+     */
+    public function storedCredential(): ?StoredCredential
+    {
+        $method = $this->storedPaymentMethod();
+        $command = $this->command;
+
+        if (! $method instanceof StoredPaymentMethodInterface) {
+            return null;
+        }
+
+        $initiator = $this->token instanceof TokenInterface || $command->token() instanceof TokenInterface ? Initiator::Customer : Initiator::Merchant;
+
+        if ($command instanceof SavePaymentMethodCommand) {
+            return new StoredCredential($initiator, ChargeReason::Unscheduled, true, $method->getNetworkTransactionId());
+        }
+
+        if (! ($command instanceof CaptureCommand || $command instanceof AuthorizeCommand)) {
+            return null;
+        }
+
+        $subject = $this->subject();
+
+        // Capturing an authorization settles a charge that already happened, so no new credential use.
+        if ($command instanceof CaptureCommand && $subject instanceof StatusAwareInterface && PaymentStatus::Authorized === $subject->getStatus()) {
+            return null;
+        }
+
+        return new StoredCredential(
+            $command->initiator ?? $initiator,
+            $command->reason ?? ChargeReason::Unscheduled,
+            null === $method->getReference(),
+            $method->getNetworkTransactionId(),
+        );
+    }
+
+    /**
+     * Whether core loaded the subject itself, from the token or from what a webhook named, rather than
+     * the caller handing it over. Core saves only what it loaded.
+     */
+    public function isSubjectLoadedByCore(): bool
+    {
+        return $this->token instanceof TokenInterface || $this->resolvedIdentity instanceof IdentityInterface;
+    }
+
+    /**
+     * The stored subject a token-less webhook named, known before the subject itself is loaded.
+     */
+    public function resolvedIdentity(): ?IdentityInterface
+    {
+        return $this->resolvedIdentity;
+    }
+
     /**
      * Mints tokens, for gateways that need a notify URL or a second hop.
      *
@@ -310,5 +409,32 @@ final class Context
     public function notifyUrl(): string
     {
         return $this->notifyToken()->getTargetUrl();
+    }
+
+    /**
+     * A stable reference for this execution's subject, to send to the PSP as metadata so that a webhook
+     * carrying it finds its way back to the subject.
+     *
+     * @throws LogicException when the subject has not been saved yet
+     */
+    public function merchantReference(): string
+    {
+        if (! $this->references instanceof ReferenceIndexInterface) {
+            throw new LogicException('This gateway has no reference index to record the merchant reference in.');
+        }
+
+        if (null === $this->gatewayName) {
+            throw new LogicException(
+                'This gateway is not registered under a name, so a merchant reference cannot be recorded against it. Register it with PayumBuilder::registerGateway().'
+            );
+        }
+
+        $identity = SubjectIdentity::identityOf($this->subject(), $this->storages)
+            ?? throw new LogicException('The subject has no identity to build a reference from; save the subject before dispatching.');
+        $reference = MerchantReference::of($identity);
+
+        $this->references->record(MerchantReference::NAMESPACE, $reference, $this->gatewayName, $identity);
+
+        return $reference;
     }
 }

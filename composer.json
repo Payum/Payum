@@ -95,7 +95,7 @@
         "ext-soap": "*",
         "rector/rector": "^2.6",
         "symplify/easy-coding-standard": "^13.2",
-        "phpstan/phpstan": "^2.2",
+        "phpstan/phpstan": "^2.2 <2.4",
         "symfony/http-client": "^6.4 || ^7.0 || ^8.0",
         "nyholm/psr7": "^1.8",
         "paragonie/halite": "^5.1"
@@ -130,6 +130,7 @@
         }
     },
     "autoload": {
-        "psr-4": { "Payum\\": "src/Payum/" }
+        "psr-4": { "Payum\\": "src/Payum/" },
+        "exclude-from-classmap": ["**/Tests/"]
     }
 }

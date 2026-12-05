@@ -17,8 +17,10 @@ use Payum\Core\Bridge\League\LeagueUri;
 use Payum\Core\Exception\RequestNotSupportedException;
 use Payum\Core\GatewayAwareInterface;
 use Payum\Core\GatewayAwareTrait;
+use Payum\Core\Money\Amount as MoneyAmount;
 use Payum\Core\Reply\HttpRedirect;
 use Payum\Core\Request\Capture;
+use Payum\Core\Request\GetCurrency;
 use Payum\Core\Request\GetHttpRequest;
 use Payum\Core\Security\GenericTokenFactoryAwareInterface;
 use Payum\Core\Security\GenericTokenFactoryAwareTrait;
@@ -124,8 +126,10 @@ class CaptureAction implements ActionInterface, GatewayAwareInterface, ApiAwareI
         $payer = new Payer();
         $payer->setPaymentMethod('paypal');
 
+        $this->gateway->execute($currency = new GetCurrency($model['currency']));
+
         $amount = new Amount();
-        $amount->setTotal($model['amount'] / 100);
+        $amount->setTotal(MoneyAmount::toDecimalString($model['amount'], $model['currency'], $currency->exp));
         $amount->setCurrency($model['currency']);
 
         $transaction = new Transaction();

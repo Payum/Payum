@@ -18,7 +18,8 @@ use Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertEmptyNullableObjectToAsse
 use Rector\PHPUnit\CodeQuality\Rector\MethodCall\NarrowIdenticalWithConsecutiveRector;
 use Rector\PHPUnit\CodeQuality\Rector\MethodCall\SingleWithConsecutiveToWithRector;
 use Rector\PHPUnit\Set\PHPUnitSetList;
-use Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector;
+use Rector\Set\ValueObject\LevelSetList;
+use Rector\TypeDeclaration\Rector\ClassMethod\AddVoidReturnTypeWhereNoReturnRector;
 use Rector\TypeDeclaration\Rector\ClassMethod\ReturnNeverTypeRector;
 use Rector\ValueObject\PhpVersion;
 
@@ -30,6 +31,8 @@ return RectorConfig::configure()
     ->withPhpVersion(PhpVersion::PHP_81)
     ->withPhpSets()
     ->withSets([
+        LevelSetList::UP_TO_PHP_86,
+
         // PHPUnit
         PHPUnitSetList::COMPOSER_BASED,
         PHPUnitSetList::PHPUNIT_MOCK_TO_STUB,

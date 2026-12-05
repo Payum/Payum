@@ -17,6 +17,7 @@
 * [Money and currencies](money.md)
 * [Use your own payment model](your-order-integration.md)
 * [Concurrent requests and idempotency](concurrency-and-idempotency.md)
+* [Save a payment method and charge it later](stored-payment-methods.md)
 
 ## Configuring Payum
 
@@ -48,6 +49,7 @@
   * [Services](gateways/services.md)
   * [Gateway middleware](gateways/middleware.md)
   * [Webhooks](gateways/webhooks.md)
+  * [Stored payment methods](gateways/stored-payment-methods.md)
 
 ## Upgrading
 
@@ -127,6 +129,7 @@
   * [Register gateways](symfony/gateways.md)
   * [Use your services in Payum](symfony/services.md)
   * [Stop double captures](symfony/concurrency-and-idempotency.md)
+  * [Receive webhooks](symfony/webhooks.md)
   * [Authorize Payment](symfony/authorize.md)
   * [Configure payment in backend](symfony/configure-payment-in-backend.md)
   * [Console commands](symfony/console-commands.md)
