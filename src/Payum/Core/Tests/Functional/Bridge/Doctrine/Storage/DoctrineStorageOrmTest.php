@@ -89,6 +89,36 @@ final class DoctrineStorageOrmTest extends OrmTest
         $this->assertEquals($requestId, $foundModel->getId());
     }
 
+    public function testShouldIdentifyProxyByItsMappedClass(): void
+    {
+        $storage = new DoctrineStorage(
+            $this->em,
+            TestModel::class
+        );
+
+        $model = $storage->create();
+
+        $storage->update($model);
+
+        $requestId = $model->getId();
+
+        $this->em->clear();
+
+        $proxy = $this->em->getReference(TestModel::class, $requestId);
+
+        $identity = $storage->identify($proxy);
+
+        $this->assertSame(TestModel::class, $identity->getClass());
+        $this->assertEquals($requestId, $identity->getId());
+
+        $this->em->clear();
+
+        $foundModel = $storage->find($identity);
+
+        $this->assertInstanceOf(TestModel::class, $foundModel);
+        $this->assertEquals($requestId, $foundModel->getId());
+    }
+
     public function testShouldFindByCurrency(): void
     {
         $storage = new DoctrineStorage(
