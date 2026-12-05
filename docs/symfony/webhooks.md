@@ -33,6 +33,45 @@ https://example.com/payment/notify/unsafe/stripe
 "Unsafe" means the URL says nothing about the payment. The gateway has to verify the message itself and
 find the payment from what it says.
 
+### Keep the references for the gateway URL
+
+On the gateway URL, the gateway finds the payment from references it recorded when the payment was
+created, such as the PSP's transaction id. Payum keeps them in memory unless you give them a storage, so
+they are gone by the time the PSP calls. The webhook then finds no payment, and the PSP keeps sending it.
+
+Give the references a Doctrine entity that extends Payum's `ReferenceRecord` model:
+
+```php
+<?php
+
+namespace App\Entity;
+
+use Doctrine\ORM\Mapping as ORM;
+use Payum\Core\Model\ReferenceRecord as BaseReferenceRecord;
+
+#[ORM\Entity]
+#[ORM\Table(name: 'payum_reference_record')]
+class ReferenceRecord extends BaseReferenceRecord
+{
+}
+```
+
+The columns come from Payum's mapping, which the bundle registers for you. Then add a storage for the
+entity:
+
+```yaml
+# config/packages/payum.yaml
+payum:
+    storages:
+        App\Entity\ReferenceRecord: { doctrine: orm }
+```
+
+The bundle keeps the references in that storage. Configure only one storage of reference records, or
+the container fails to build. Create the table with a migration, and never delete its rows. A PSP can
+send a message about a payment months after it was made.
+
+The token URL does not need this, because the token names the payment.
+
 Symfony's own `/webhook/{type}` route is not a supported entry point: the bundle's parser takes the
 gateway from the `payum_token` or `gateway` request attribute, which that route does not set. Use the
 notify routes above.
@@ -64,6 +103,8 @@ For a gateway that verifies messages before handling them, `NotifyController` ru
 3. A verified message is handled, now or on a queue.
 4. The response is the acknowledgement the gateway chose for the PSP. A gateway that chose none gets
    `204`.
+5. When the gateway cannot find the payment yet and asks for the message again, the PSP gets `503` and
+   sends it later.
 
 For a gateway that verifies while handling (a Payum 1 notify action), the controller runs the handler in
 the request. The response is `204`, or the acknowledgement the handler returned.
@@ -122,7 +163,9 @@ bin/console messenger:consume async
 
 The controller verifies the message while the PSP waits, so a forged webhook never reaches your queue.
 
-A message that fails in the worker follows your Messenger retry and failure transport settings. A
+A message that fails in the worker follows your Messenger retry and failure transport settings. So
+does a message whose payment the gateway cannot find yet. The PSP already has its answer, so Messenger
+tries the message again instead of the PSP. A
 webhook whose token has since been deleted is not retried.
 
 ## Store the message first
