@@ -6,6 +6,7 @@ namespace Payum\Core\Tests\Storage;
 
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Model\Identity;
+use Payum\Core\Model\Subscription;
 use Payum\Core\Storage\AbstractStorage;
 use Payum\Core\Storage\FilesystemStorage;
 use Payum\Core\Tests\Mocks\Model\TestModel;
@@ -172,6 +173,35 @@ final class FilesystemStorageTest extends TestCase
         $this->assertInstanceOf(Identity::class, $identity);
         $this->assertSame(stdClass::class, $identity->getClass());
         $this->assertEquals($model->payum_id, $identity->getId());
+    }
+
+    public function testShouldKeepTheIdOfAModelThatForbidsDynamicPropertiesOffTheModel(): void
+    {
+        set_error_handler(static fn (int $errno, string $message): never => throw new \ErrorException($message, 0, $errno), E_DEPRECATED);
+
+        try {
+            $storage = new FilesystemStorage(sys_get_temp_dir(), Subscription::class);
+
+            $model = $storage->create();
+            $model->setDescription('Pro plan');
+            $storage->update($model);
+            $id = $storage->identify($model)->getId();
+
+            $storage->update($model);
+            $this->assertSame($id, $storage->identify($model)->getId());
+            $this->assertObjectNotHasProperty('payum_id', $model);
+
+            // a storage that only knows the file, as in the next request
+            $other = new FilesystemStorage(sys_get_temp_dir(), Subscription::class);
+            $found = $other->find($id);
+            $this->assertSame('Pro plan', $found->getDescription());
+            $this->assertSame($id, $other->identify($found)->getId());
+
+            $other->delete($found);
+            $this->assertNull((new FilesystemStorage(sys_get_temp_dir(), Subscription::class))->find($id));
+        } finally {
+            restore_error_handler();
+        }
     }
 
     public function testThrowIfTryToUseNotSupportedFindByMethod(): void
