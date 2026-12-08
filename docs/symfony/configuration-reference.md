@@ -16,6 +16,20 @@ payum:
     idempotency:
         cache_pool: cache.app
 
+    templates:
+        layout: 'payment/layout.html.twig'
+
+    subscriptions:
+        renewal_payment_class: App\Entity\Payment
+
+    dynamic_gateways:
+        config_storage:
+            App\Entity\GatewayConfig: { doctrine: orm }
+        types:
+            acme: Acme\Payum\AcmeGateway
+        encryption:
+            halite_key: '%env(PAYUM_HALITE_KEY)%'
+
     storages:
         App\Entity\Payment:
             doctrine: orm
@@ -104,6 +118,68 @@ payum:
 | `service` | | Your own service implementing `Payum\Core\Idempotency\IdempotencyStoreInterface`. |
 
 [Stop double captures](concurrency-and-idempotency.md) explains both sections.
+
+## Templates
+
+```yaml
+payum:
+    templates:
+        layout: '@PayumCore/fragment.html.twig'
+```
+
+| Key | Default | What it does |
+| :--- | :--- | :--- |
+| `layout` | `@PayumCore/layout.html.twig` | The Twig template every gateway template extends. |
+
+See [Customize payment pages](payment-pages.md).
+
+## Subscriptions
+
+What Payum creates for each renewal a gateway reports. Set at most one:
+
+| Key | What it does |
+| :--- | :--- |
+| `renewal_payment_class` | The payment class renewals are created as. It needs a storage. Defaults to `Payum\Core\Model\Payment`. |
+| `renewal_payment_factory` | A service implementing `Payum\Core\Subscription\RenewalPaymentFactoryInterface`, which creates each renewal. |
+
+See [Charge a customer on a schedule](subscriptions.md).
+
+## Dynamic gateways
+
+Gateways whose configs are stored in the database:
+
+| Key | What it does |
+| :--- | :--- |
+| `config_storage` | Required. One class implementing `Payum\Core\Model\GatewayConfigInterface` and its storage. |
+| `types` | The gateway class each `type` a stored config may name. |
+| `encryption.halite_key` | Encrypts the stored options with paragonie/halite. |
+| `encryption.defuse_secret_key` | Encrypts the stored options with defuse/php-encryption. |
+| `encryption.previous` | The key or library the configs were encrypted with before, for `payum:security:reencrypt-gateway-configs`. |
+
+See [Configure payment in backend](configure-payment-in-backend.md) and
+[Encrypt gateway configs stored in database](encrypt-gateway-configs-stored-in-database.md).
+
+## Routes
+
+`@PayumBundle/Resources/config/routing/all.yaml` imports every route:
+
+| Route | Path | Runs |
+| :--- | :--- | :--- |
+| `payum_capture_do` | `/payment/capture/{payum_token}` | A capture token |
+| `payum_authorize_do` | `/payment/authorize/{payum_token}` | An authorize token |
+| `payum_refund_do` | `/payment/refund/{payum_token}` | A refund token |
+| `payum_cancel_do` | `/payment/cancel/{payum_token}` | A cancel token |
+| `payum_payout_do` | `/payment/payout/{payum_token}` | A payout token |
+| `payum_sync_do` | `/payment/sync/{payum_token}` | A sync token |
+| `payum_save_payment_method_do` | `/payment/save-method/{payum_token}` | A save-payment-method token |
+| `payum_subscribe_do` | `/payment/subscribe/{payum_token}` | A create-subscription token |
+| `payum_notify_do` | `/payment/notify/{payum_token}` | A webhook for one payment |
+| `payum_notify_do_unsafe` | `/payment/notify/unsafe/{gateway}` | A webhook to the gateway's one endpoint |
+
+Tokens point at these routes through the parameters `payum.capture_path`, `payum.authorize_path`,
+`payum.refund_path`, `payum.cancel_path`, `payum.payout_path`, `payum.notify_path`,
+`payum.save_payment_method_path` and `payum.create_subscription_path`. Set one to a route of your own to
+run that step yourself.
 
 ## Gateways registered by their config class
 

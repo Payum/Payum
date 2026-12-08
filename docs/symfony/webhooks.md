@@ -33,6 +33,11 @@ https://example.com/payment/notify/unsafe/stripe
 "Unsafe" means the URL says nothing about the payment. The gateway has to verify the message itself and
 find the payment from what it says.
 
+Payum finds that payment from references it recorded when the payment was created. Keep them in the
+database by registering a storage of reference records, as
+[Store webhook references](storages.md#store-webhook-references) shows. Without one they live in memory and
+are gone by the time the webhook arrives.
+
 Symfony's own `/webhook/{type}` route is not a supported entry point: the bundle's parser takes the
 gateway from the `payum_token` or `gateway` request attribute, which that route does not set. Use the
 notify routes above.

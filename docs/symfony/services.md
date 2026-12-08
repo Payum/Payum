@@ -30,6 +30,16 @@ a functional test and a long-running worker such as FrankenPHP or RoadRunner wor
 Payum provides its own default for anything your application does not have.
 [How dependency injection works](../di/how-it-works.md#services-shared-by-every-gateway) lists them.
 
+## Services the bundle registers
+
+Autowire these in your own services and controllers:
+
+| Type | What it is |
+| :--- | :--- |
+| `Payum\Core\Payum` | Gateways, storages, `prepare()` and `done()`. |
+| `Payum\Core\Security\TokenIssuerInterface` | Creates a token for any purpose, such as authorize or create-subscription. |
+| `Payum\Core\Template\RendererInterface` | Renders a gateway's template, with your layout. |
+
 ## Share a service with Payum
 
 Tag a service `payum.global_service` to make it available to every gateway:
@@ -55,7 +65,7 @@ services:
             - { name: payum.global_service, id: App\Payment\ExchangeRatesInterface }
 ```
 
-Only tagged services and the ones in the table above reach Payum. The rest of your container stays
+Only tagged services and the ones under [Services Payum gets from Symfony](#services-payum-gets-from-symfony) reach Payum. The rest of your container stays
 hidden from it.
 
 ## Replace one of Payum's defaults

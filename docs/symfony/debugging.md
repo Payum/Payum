@@ -1,49 +1,45 @@
 # Debugging
 
-### Debug payment
+## The profiler
 
-This could be helpful when you want to find out what actions were added to payment and in which order. Also it will show extensions and apis added too.
+With the Symfony profiler on, PayumBundle adds a Payum panel. For each request it lists every command Payum
+ran: the gateway, the handler that answered it, the idempotency key, the token, the status before and after,
+the webhook it came from, the result or failure, and the time it took. A repeated idempotency key answered
+from the store is marked as replayed. The panel also lists every registered gateway, where it was
+registered and the middleware its commands run through, plus your locking, idempotency, storage and dynamic
+gateway settings. It never shows gateway options or keys.
 
-```bash
-$ php bin/console debug:payum:gateway
+The toolbar shows how many commands ran, how many failed, and the last status. Commands also appear on the
+Performance panel, in the `payum` category.
+
+## How a gateway is built
+
+`debug:payum:gateway` lists each gateway's handlers, capabilities and middleware. See
+[Console commands](console-commands.md#show-how-a-gateway-is-built).
+
+## Logs
+
+Payum logs through your application's logger. The bundle's logger extension, which records each request a
+gateway runs, writes to the `payum` Monolog channel. Send that channel to a file of its own:
+
+```yaml
+# config/packages/monolog.yaml
+monolog:
+    channels: [payum]
+    handlers:
+        payum:
+            type: stream
+            path: '%kernel.logs_dir%/payum.log'
+            channels: [payum]
 ```
 
-### Logs
+## Listen to what happens
 
-Whenever you have problems, or want to understand Payum internals: _check the log file_. It contains the whole stack of called actions including details about a request and a model.
+Payum dispatches events, such as `Payum\Core\Event\StatusChanged`, `CommandFailed` and `WebhookRejected`,
+through Symfony's event dispatcher. A listener can log or alert on them. See
+[Use your services in Payum](services.md#listen-to-payums-events) and [Events](../events.md).
 
-_**Note:** The profiler allows to choose from up to 10 last http requests. So find desired one and check the logs section._
-
-_**Note:** This log is available since symfony 2.2 because it is where psr-3 logger support was added._
-
-Here's an example of paypal execution before you are redirected to paypal side.
-
-```
-DEBUG - [Payum] 1# Payum\Core\Action\ExecuteSameRequestWithModelDetailsAction::execute(Capture{model: Token})
-DEBUG - [Payum] 2# Payum\Paypal\ExpressCheckout\Nvp\Action\CaptureAction::execute(Capture{model: PaymentDetails})
-DEBUG - [Payum] 3# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\SetExpressCheckoutAction::execute(SetExpressCheckout{model: ArrayObject})
-DEBUG - [Payum] 3# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\AuthorizeTokenAction::execute(AuthorizeToken{model: ArrayObject})
-DEBUG - [Payum] 3# AuthorizeTokenAction::execute(AuthorizeTokenRequest{model: ArrayObject}) throws reply HttpRedirect{url: https://www.sandbox.paypal.com/cgi-bin/webscr?cmd=_express-checkout&token=EC-86848505A5250314X}
-DEBUG - [Payum] 2# CaptureAction::execute(Capture{model: PaymentDetails}) throws reply HttpRedirect{url: https://www.sandbox.paypal.com/cgi-bin/webscr?cmd=_express-checkout&token=EC-86848505A5250314X}
-DEBUG - [Payum] 1# ExecuteSameRequestWithModelDetailsAction::execute(SecuredCaptur{model: PaymentDetails}) throws reply HttpRedirect{url: https://www.sandbox.paypal.com/cgi-bin/webscr?cmd=_express-checkout&token=EC-86848505A5250314X}
-```
-
-This stack of executed action when you come back from paypal side and finish the capture.
-
-```
-DEBUG - [Payum] 1# Payum\Core\Action\ExecuteSameRequestWithModelDetailsAction::execute(Capture{model: Token})
-DEBUG - [Payum] 2# Payum\Paypal\ExpressCheckout\Nvp\Action\CaptureAction::execute(Capture{model: PaymentDetails})
-DEBUG - [Payum] 3# Payum\Paypal\ExpressCheckout\Nvp\Action\PaymentDetailsSyncAction::execute(Sync{model: ArrayObject})
-DEBUG - [Payum] 4# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\GetExpressCheckoutDetailsAction::execute(GetExpressCheckoutDetails{model: ArrayObject})
-DEBUG - [Payum] 3# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\DoExpressCheckoutPaymentAction::execute(DoExpressCheckoutPayment{model: ArrayObject})
-DEBUG - [Payum] 3# Payum\Paypal\ExpressCheckout\Nvp\Action\PaymentDetailsSyncAction::execute(Sync{model: ArrayObject})
-DEBUG - [Payum] 4# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\GetExpressCheckoutDetailsAction::execute(GetExpressCheckoutDetails{model: ArrayObject})
-DEBUG - [Payum] 4# Payum\Paypal\ExpressCheckout\Nvp\Action\Api\GetTransactionDetailsAction::execute(GetTransactionDetails{model: ArrayObject})
-```
-
-***
-
-### Supporting Payum
+## Supporting Payum
 
 Payum is an MIT-licensed open source project with its ongoing development made possible entirely by the support of community and our customers. If you'd like to join them, please consider:
 

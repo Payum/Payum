@@ -57,7 +57,7 @@ Set the key under `dynamic_gateways.encryption`. With Halite:
 payum:
     dynamic_gateways:
         config_storage:
-            Acme\PaymentBundle\Entity\GatewayConfig: { doctrine: orm }
+            App\Entity\GatewayConfig: { doctrine: orm }
         encryption:
             halite_key: '%env(PAYUM_CYPHER_KEY)%'
 ```
@@ -133,9 +133,9 @@ it and encrypt it again after submission, with a form type extension:
 
 declare(strict_types=1);
 
-namespace Acme\PaymentBundle\Form\Extension;
+namespace App\Form\Extension;
 
-use Acme\PaymentBundle\Form\Type\PaypalGatewayConfigType;
+use App\Form\AcmeGatewayConfigType;
 use Payum\Core\Security\CryptedInterface;
 use Payum\Core\Security\CypherInterface;
 use Symfony\Component\Form\AbstractTypeExtension;
@@ -168,7 +168,7 @@ final class CryptedGatewayConfigTypeExtension extends AbstractTypeExtension
 
     public static function getExtendedTypes(): iterable
     {
-        return [PaypalGatewayConfigType::class];
+        return [AcmeGatewayConfigType::class];
     }
 }
 ```
@@ -178,7 +178,7 @@ Pass it the cypher the bundle registers:
 ```yaml
 # config/services.yaml
 services:
-    Acme\PaymentBundle\Form\Extension\CryptedGatewayConfigTypeExtension:
+    App\Form\Extension\CryptedGatewayConfigTypeExtension:
         arguments: ['@payum.dynamic_gateways.cypher']
 ```
 

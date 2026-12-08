@@ -186,9 +186,10 @@ the done page with a captured payment.
 - [Register gateways](gateways.md) covers credentials, several accounts with one provider, and gateways
   that have not moved to Payum 2 yet.
 - To refund, cancel or authorize a payment, inject `Payum` and run a command on the gateway.
-  [Payment operations](../payment-operations.md) shows each command.
+  [Payment operations](payment-operations.md) shows each command.
 - Providers that confirm payments from their own servers call a notify URL. The bundle's routes include
-  it. See [Payment notifications](../instant-payment-notification.md).
+  it. See [Receive webhooks](webhooks.md).
+- [Storages](storages.md) covers customers, saved payment methods and subscriptions.
 - [Use your services in Payum](services.md) shows how gateways get your services and how to listen to
   Payum's events.
 - [Stop double captures](concurrency-and-idempotency.md) turns on locking, so a double click or a webhook
