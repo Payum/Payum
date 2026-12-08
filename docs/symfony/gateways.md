@@ -111,7 +111,7 @@ to `config` once its package ships a config class. [Configuration reference](con
 
 {% hint style="info" %}
 Gateways stored in the database with [Configure payment in backend](configure-payment-in-backend.md) are
-always built the 1.x way, from a factory name. They cannot use a config class yet.
+built from their gateway class too: list it under `payum.dynamic_gateways.types`.
 {% endhint %}
 
 ## Run a payment from your code
