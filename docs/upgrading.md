@@ -68,14 +68,7 @@ use Payum\Core\Bridge\Doctrine\Types\DbalObjectType;
 DbalObjectType::register();
 ```
 
-With DoctrineBundle, add it under `doctrine.dbal.types` instead:
-
-```yaml
-doctrine:
-    dbal:
-        types:
-            object: Payum\Core\Bridge\Doctrine\Types\DbalObjectType
-```
+With PayumBundle, the bundle registers it for you.
 
 The type reads and writes the same serialized format, so you do not need a database migration. On DBAL
 3 you do not need it at all. To store token details as JSON instead, see

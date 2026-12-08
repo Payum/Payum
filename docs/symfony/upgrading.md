@@ -181,9 +181,10 @@ API.
 
 ## Gateways stored in the database
 
-Gateways you manage in the backend, with `dynamic_gateways`, are always built from their factory name.
-They keep working, but cannot use a config class yet.
-[Configure payment in backend](configure-payment-in-backend.md) explains the setup.
+Gateways you manage in the backend, with `dynamic_gateways`, keep building from their factory name. To
+move one to Payum 2, list its gateway class under `dynamic_gateways.types` and replace the stored
+`factory_name` with a `type` option, as [Configure payment in backend](configure-payment-in-backend.md)
+shows.
 
 ## Supporting Payum
 
