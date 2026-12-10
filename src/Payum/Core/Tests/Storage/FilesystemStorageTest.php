@@ -177,7 +177,9 @@ final class FilesystemStorageTest extends TestCase
 
     public function testShouldKeepTheIdOfAModelThatForbidsDynamicPropertiesOffTheModel(): void
     {
-        set_error_handler(static fn (int $errno, string $message): never => throw new \ErrorException($message, 0, $errno), E_DEPRECATED);
+        set_error_handler(static function (int $errno, string $message): never {
+            throw new \ErrorException($message, 0, $errno);
+        }, E_DEPRECATED);
 
         try {
             $storage = new FilesystemStorage(sys_get_temp_dir(), Subscription::class);
