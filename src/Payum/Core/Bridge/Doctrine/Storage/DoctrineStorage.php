@@ -64,6 +64,7 @@ class DoctrineStorage extends AbstractStorage
             throw new LogicException('Storage not support composite primary ids');
         }
 
-        return new Identity(array_shift($id), $model);
+        // The metadata names the mapped class, where the model itself may be a proxy that extends it.
+        return new Identity(array_shift($id), $modelMetadata->getName());
     }
 }
