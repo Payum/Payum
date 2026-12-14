@@ -21,7 +21,7 @@ class PaymentDetailsStatusAction implements ActionInterface
         $model = ArrayObject::ensureArrayObject($request->getModel());
 
         foreach (range(0, 9) as $index) {
-            if (Api::L_ERRORCODE_PAYMENT_NOT_AUTHORIZED === $model['L_ERRORCODE' . $index]) {
+            if (Api::L_ERRORCODE_PAYMENT_NOT_AUTHORIZED === (int) $model['L_ERRORCODE' . $index]) {
                 $request->markCanceled();
 
                 return;
@@ -56,7 +56,7 @@ class PaymentDetailsStatusAction implements ActionInterface
             $model['PAYERID'] &&
             Api::CHECKOUTSTATUS_PAYMENT_ACTION_NOT_INITIATED === $model['CHECKOUTSTATUS'] &&
             $model['L_BILLINGTYPE0'] &&
-            0 === $model['PAYMENTREQUEST_0_AMT']
+            0.0 === (float) $model['PAYMENTREQUEST_0_AMT']
         ) {
             $request->markCaptured();
 
