@@ -17,10 +17,18 @@ final class NanoDetailsTest extends TestCase
     public static function provideDetails(): iterable
     {
         yield 'never captured' => [[], PaymentStatus::New];
-        yield 'waiting for the transfer' => [[NanoDetails::STATUS => NanoDetails::STATUS_PENDING], PaymentStatus::Pending];
-        yield 'transfer arrived' => [[NanoDetails::STATUS => NanoDetails::STATUS_CAPTURED], PaymentStatus::Captured];
-        yield 'refused' => [[NanoDetails::STATUS => NanoDetails::STATUS_FAILED], PaymentStatus::Failed];
-        yield 'something else' => [[NanoDetails::STATUS => 'bogus'], PaymentStatus::Unknown];
+        yield 'waiting for the transfer' => [[
+            NanoDetails::STATUS => NanoDetails::STATUS_PENDING,
+        ], PaymentStatus::Pending];
+        yield 'transfer arrived' => [[
+            NanoDetails::STATUS => NanoDetails::STATUS_CAPTURED,
+        ], PaymentStatus::Captured];
+        yield 'refused' => [[
+            NanoDetails::STATUS => NanoDetails::STATUS_FAILED,
+        ], PaymentStatus::Failed];
+        yield 'something else' => [[
+            NanoDetails::STATUS => 'bogus',
+        ], PaymentStatus::Unknown];
     }
 
     /**

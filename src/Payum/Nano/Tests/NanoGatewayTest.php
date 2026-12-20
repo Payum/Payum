@@ -144,6 +144,9 @@ final class NanoGatewayTest extends TestCase
         $this->assertSame('ABC', $result->transactionId);
     }
 
+    /**
+     * @return Payum<object>
+     */
     private function payum(NanoConfig $config, ?ClientInterface $client = null): Payum
     {
         $builder = (new PayumBuilder())->addDefaultStorages();
