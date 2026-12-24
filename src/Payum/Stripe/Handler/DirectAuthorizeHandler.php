@@ -8,6 +8,7 @@ use Payum\Core\Command\AuthorizeCommand;
 use Payum\Core\Handler\AuthorizeHandlerInterface;
 use Payum\Core\Handler\Context;
 use Payum\Core\Result\AuthorizeResult;
+use Payum\Core\Result\NextAction\RenderTemplate;
 use Payum\Core\Result\PaymentStatus;
 use Payum\Stripe\StripeDirectCharge;
 use Payum\Stripe\StripeFailure;
@@ -32,7 +33,11 @@ final class DirectAuthorizeHandler implements AuthorizeHandlerInterface
         }
 
         try {
-            return $this->payments->authorizeResult($context, $this->charge->intent($command, $context));
+            $intent = $this->charge->intent($command, $context);
+
+            return $intent instanceof RenderTemplate
+                ? AuthorizeResult::pending($intent)
+                : $this->payments->authorizeResult($context, $intent);
         } catch (ApiErrorException $e) {
             return AuthorizeResult::failed(StripeFailure::fromException($e));
         }

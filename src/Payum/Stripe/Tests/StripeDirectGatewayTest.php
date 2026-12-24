@@ -34,11 +34,14 @@ use Payum\Core\Request\GetHumanStatus;
 use Payum\Core\Result\CaptureResult;
 use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\NextAction\Challenge;
+use Payum\Core\Result\NextAction\RenderTemplate;
 use Payum\Core\Result\PaymentStatus;
+use Payum\Core\Result\Result;
 use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Core\Security\TokenInterface;
 use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
+use Payum\Core\Template\CardForm;
 use Payum\Stripe\StripeDirectConfig;
 use Payum\Stripe\StripeDirectGateway;
 use Payum\Stripe\StripeState;
@@ -282,7 +285,7 @@ final class StripeDirectGatewayTest extends TestCase
             ],
         ], 400);
 
-        $this->assertSame(PaymentStatus::Canceled, $this->gateway()->execute(CaptureCommand::forToken($token))->status);
+        $this->assertAsksForACard($this->gateway()->execute(CaptureCommand::forToken($token)));
 
         $this->stripe->willAnswer(FakeStripe::intent('canceled'));
         $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
@@ -443,6 +446,65 @@ final class StripeDirectGatewayTest extends TestCase
         ])));
     }
 
+    public function testShouldChargeTheCardTheCustomerTypesIn(): void
+    {
+        $payment = $this->payment();
+        $token = $this->payum->prepare('stripe', $payment, 'done.php');
+
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+        $this->assertAsksForACard($result);
+        $page = $this->render($result);
+        $this->assertStringContainsString('name="payum_card[number]"', $page);
+
+        $this->post([
+            'cvc' => '',
+        ]);
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+        $this->assertAsksForACard($result);
+        $this->assertNoCardData($this->render($result));
+        $this->assertSame([], $this->stripe->sent);
+
+        $this->stripe->willAnswer($this->paymentMethod())->willAnswer($this->challenge());
+        $this->post();
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+        $this->assertInstanceOf(Challenge::class, $result->next);
+        $this->assertSame(self::NUMBER, $this->stripe->sent[0]['params']['card']['number']);
+        $this->assertNoCardData(serialize($result) . serialize($this->reload($payment)) . json_encode($this->reload($payment)->getDetails()));
+
+        // The customer is back from their bank, which does not post anything.
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+        $this->executeInANewRequest(CaptureCommand::forToken($token));
+        $this->assertCount(3, $this->stripe->sent);
+        $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
+    }
+
+    public function testShouldNotStartAgainWhenTheFormIsSentTwice(): void
+    {
+        $token = $this->payum->prepare('stripe', $this->payment(), 'done.php');
+        $this->stripe->willAnswer($this->paymentMethod())->willAnswer($this->challenge())->willAnswer($this->challenge());
+        $this->post();
+
+        $this->gateway()->execute(CaptureCommand::forToken($token));
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+
+        $this->assertInstanceOf(Challenge::class, $result->next);
+        $this->assertSame(['post', 'post', 'get'], array_column($this->stripe->sent, 'method'));
+    }
+
+    public function testShouldAuthorizeTheCardTheCustomerTypesIn(): void
+    {
+        $payment = $this->payment();
+        $this->storage()->update($payment);
+        $token = $this->payum->getTokenIssuer()->create(TokenPurpose::Authorize, 'stripe', $payment, 'done.php');
+        $this->assertAsksForACard($this->gateway()->execute(AuthorizeCommand::forToken($token)));
+
+        $this->stripe->willAnswer($this->paymentMethod())->willAnswer(FakeStripe::intent('requires_capture'));
+        $this->post();
+
+        $this->assertSame(PaymentStatus::Authorized, $this->gateway()->execute(AuthorizeCommand::forToken($token))->status);
+        $this->assertSame('manual', $this->stripe->sent[1]['params']['capture_method']);
+    }
+
     public function testShouldCarryNothingOverToAnotherIntent(): void
     {
         $state = new ArrayObject();
@@ -528,11 +590,10 @@ final class StripeDirectGatewayTest extends TestCase
         $token = $this->payum->prepare('stripe', $payment, 'done.php');
         $this->gateway()->execute(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_1')));
 
-        // Opening the page again says the same, since there is nothing else to charge.
-        foreach ([1, 2] as $ignored) {
-            $result = $this->gateway()->execute(CaptureCommand::forToken($token));
-            $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
-        }
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+        $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
+
+        $this->assertAsksForACard($this->gateway()->execute(CaptureCommand::forToken($token)));
 
         $this->gateway()->execute(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')));
 
@@ -909,6 +970,35 @@ final class StripeDirectGatewayTest extends TestCase
     private function keyOf(int $request): string
     {
         return implode('', preg_grep('/^Idempotency-Key: /', $this->stripe->sent[$request]['headers']) ?: []);
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    private function post(array $fields = []): void
+    {
+        $this->payum = $this->build((new ServerRequest('POST', 'https://shop.example.com/capture.php'))->withParsedBody([
+            CardForm::FIELD => $fields + [
+                'holder' => 'Jane Doe',
+                'number' => self::NUMBER,
+                'expiry' => '12/99',
+                'cvc' => self::CVC,
+            ],
+        ]));
+    }
+
+    private function assertAsksForACard(Result $result): void
+    {
+        $this->assertSame(PaymentStatus::Pending, $result->status);
+        $this->assertInstanceOf(RenderTemplate::class, $result->next);
+        $this->assertSame(CardForm::TEMPLATE, $result->next->template);
+    }
+
+    private function render(Result $result): string
+    {
+        $this->assertInstanceOf(RenderTemplate::class, $result->next);
+
+        return $this->payum->renderer()->render($result->next->template, $result->next->context);
     }
 
     private function assertNoCardData(string $output): void

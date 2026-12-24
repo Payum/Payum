@@ -62,6 +62,29 @@ When the card needs 3-D Secure, `respond()` sends the customer to their bank. Th
 - **A card with only a token is not charged.** Payum 1.x read it as a Stripe customer id. Use a
   [stored payment method](../stored-payment-methods.md) instead.
 
+## Let Payum show the card form
+
+If neither the command nor the payment brings a card, `respond()` shows Payum's card form on `capture.php` and
+charges what the customer types in. All you need is the token:
+
+```php
+<?php
+// capture.php
+
+use GuzzleHttp\Psr7\ServerRequest;
+use Payum\Core\Command\CaptureCommand;
+
+require __DIR__.'/config.php';
+
+$token = $payum->getHttpRequestVerifier()->verify(ServerRequest::fromGlobals());
+$result = $payum->getGateway($token->getGatewayName())->execute(CaptureCommand::forToken($token));
+
+respond($payum, $result, $token);
+```
+
+Everything at the top of this page applies: the card number reaches your server. To change how the form
+looks, see [Use Payum's card form](../working-with-sensitive-information.md#use-payums-card-form).
+
 ## Payum 1.x
 
 With the deprecated `stripe_direct` factory, put what to charge in the details. The fields are those of a

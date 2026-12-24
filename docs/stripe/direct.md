@@ -127,6 +127,13 @@ $result = $payum->getGateway($token->getGatewayName())->execute(CaptureCommand::
 respond($payum, $result, $token);
 ```
 
+{% hint style="warning" %}
+When there is no reference and no saved card, the gateway asks for one with Payum's own card form, which sends
+the card number to your server. That happens when a customer opens the capture URL again after a declined
+payment. If you do not want that, send them back to your own card page whenever
+`$result->next instanceof \Payum\Core\Result\NextAction\RenderTemplate`, before you call `respond()`.
+{% endhint %}
+
 `done.php` is the same as in [Get started](../get-it-started.md).
 
 ### 3-D Secure

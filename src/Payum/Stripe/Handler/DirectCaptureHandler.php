@@ -9,6 +9,7 @@ use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\CaptureHandlerInterface;
 use Payum\Core\Handler\Context;
 use Payum\Core\Result\CaptureResult;
+use Payum\Core\Result\NextAction\RenderTemplate;
 use Payum\Core\Result\PaymentStatus;
 use Payum\Stripe\StripeDirectCharge;
 use Payum\Stripe\StripeFailure;
@@ -37,7 +38,11 @@ final class DirectCaptureHandler implements CaptureHandlerInterface
         }
 
         try {
-            return $this->payments->captureResult($context, $this->charge->intent($command, $context));
+            $intent = $this->charge->intent($command, $context);
+
+            return $intent instanceof RenderTemplate
+                ? CaptureResult::pending($intent)
+                : $this->payments->captureResult($context, $intent);
         } catch (ApiErrorException $e) {
             return CaptureResult::failed(StripeFailure::fromException($e));
         }
