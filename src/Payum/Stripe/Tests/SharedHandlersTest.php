@@ -20,6 +20,7 @@ use Payum\Core\Model\PaymentMethodType;
 use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Payum;
 use Payum\Core\PayumBuilder;
+use Payum\Core\Reference\MerchantReference;
 use Payum\Core\Request\GetHumanStatus;
 use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\NextAction;
@@ -30,6 +31,7 @@ use Payum\Core\Result\Result;
 use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
+use Payum\Stripe\Handler\NotifyHandler;
 use Payum\Stripe\Request\Api\CreatePlan;
 use Payum\Stripe\StripeState;
 use Payum\Stripe\Tests\Fixture\FakeStripe;
@@ -266,6 +268,30 @@ final class SharedHandlersTest extends TestCase
         $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
     }
 
+    public function testShouldMeasureAPartialChargeAgainstTheWholePaymentWhenTheWebhookComesFirst(): void
+    {
+        $payment = $this->payment([]);
+        $storage = $this->payum->getStorage(Payment::class);
+        $storage->update($payment);
+        $partial = FakeStripe::intent('succeeded', [
+            'amount' => 500,
+            'amount_received' => 500,
+            'metadata' => [
+                NotifyHandler::MERCHANT_REFERENCE => MerchantReference::of($storage->identify($payment)),
+            ],
+        ]);
+        $this->stripe->willAnswer($partial)->willAnswer($partial);
+
+        $this->notify($payment, 'payment_intent.succeeded', $partial);
+
+        $payment = $this->reload($payment);
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $payment->getStatus());
+
+        $result = $this->gateway()->execute(SyncCommand::forPayment($payment));
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $result->status);
+    }
+
     public function testShouldIgnoreAnEventAboutAnotherPayment(): void
     {
         $result = $this->notify($this->capturedPayment(), 'payment_intent.succeeded', FakeStripe::intent('succeeded', [
@@ -468,6 +494,17 @@ final class SharedHandlersTest extends TestCase
         StripeState::writeIntent($state, $intent);
 
         $this->assertSame(PaymentStatus::PartiallyCaptured, StripeState::status($state));
+    }
+
+    public function testShouldKeepACapturedPaymentCapturedWhenItsTotalIsRaisedLater(): void
+    {
+        $intent = PaymentIntent::constructFrom(FakeStripe::intent('succeeded'));
+        $state = new ArrayObject();
+
+        StripeState::writeIntent($state, $intent, 1234);
+        StripeState::writeIntent($state, $intent, 9999);
+
+        $this->assertSame(PaymentStatus::Captured, StripeState::status($state));
     }
 
     public function testShouldCreateTheSameCustomerWhenAKeyIsTriedAgain(): void

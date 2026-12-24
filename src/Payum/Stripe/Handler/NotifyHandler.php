@@ -70,7 +70,7 @@ final class NotifyHandler implements NotifyHandlerInterface
 
         // Stripe does not deliver events in order, so the payment is read again instead of taken from the event.
         $intent = $this->api->retrieveIntent($event->reference);
-        StripeState::writeIntent($state, $intent);
+        StripeState::writeIntent($state, $intent, $context->payment()->getTotalAmount());
 
         if (str_starts_with((string) $event->type, 'charge.dispute.')) {
             StripeState::writeDispute($state, $event->payload['data']['object']['status']);
