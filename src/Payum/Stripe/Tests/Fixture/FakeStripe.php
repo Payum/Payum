@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Payum\Stripe\Tests\Fixture;
+
+use LogicException;
+use Stripe\ApiRequestor;
+use Stripe\HttpClient\ClientInterface;
+use Stripe\Util\Secret;
+use function array_shift;
+use function json_encode;
+use function sprintf;
+
+/**
+ * Answers the Stripe SDK with queued responses and records what it sent.
+ */
+final class FakeStripe implements ClientInterface
+{
+    /**
+     * @var list<array{method: string, path: string, params: array<string, mixed>, headers: list<string>}>
+     */
+    public array $sent = [];
+
+    /**
+     * @var list<array{0: int, 1: array<string, mixed>}>
+     */
+    private array $responses = [];
+
+    public static function install(): self
+    {
+        $fake = new self();
+        ApiRequestor::setHttpClient($fake);
+
+        return $fake;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    public function willAnswer(array $body, int $status = 200): self
+    {
+        $this->responses[] = [$status, $body];
+
+        return $this;
+    }
+
+    public function willDecline(string $code, ?string $declineCode = null): self
+    {
+        return $this->willAnswer([
+            'error' => [
+                'type' => 'card_error',
+                'code' => $code,
+                'decline_code' => $declineCode,
+                'message' => 'Your card was declined.',
+            ],
+        ], 402);
+    }
+
+    /**
+     * @param list<string|Secret> $headers
+     * @param array<string, mixed> $params
+     *
+     * @return array{0: string, 1: int, 2: array<string, string>}
+     */
+    public function request($method, $absUrl, $headers, $params, $hasFile, $apiMode = 'v1', $maxNetworkRetries = null)
+    {
+        $this->sent[] = [
+            'method' => $method,
+            'path' => (string) parse_url($absUrl, PHP_URL_PATH),
+            'params' => $params,
+            'headers' => array_map(strval(...), $headers),
+        ];
+
+        [$status, $body] = array_shift($this->responses) ?? throw new LogicException(sprintf('No answer queued for %s %s.', $method, $absUrl));
+
+        return [json_encode($body, JSON_THROW_ON_ERROR), $status, []];
+    }
+
+    /**
+     * @param array<string, mixed> $overrides
+     *
+     * @return array<string, mixed>
+     */
+    public static function intent(string $status, array $overrides = []): array
+    {
+        return $overrides + [
+            'id' => 'pi_1',
+            'object' => 'payment_intent',
+            'status' => $status,
+            'amount' => 1234,
+            'amount_received' => 'succeeded' === $status ? 1234 : 0,
+            'currency' => 'eur',
+            'client_secret' => 'pi_1_secret_x',
+            'latest_charge' => 'succeeded' === $status || 'requires_capture' === $status ? self::charge() : null,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $overrides
+     *
+     * @return array<string, mixed>
+     */
+    public static function charge(array $overrides = []): array
+    {
+        return $overrides + [
+            'id' => 'ch_1',
+            'object' => 'charge',
+            'amount' => 1234,
+            'amount_refunded' => 0,
+            'currency' => 'eur',
+            'status' => 'succeeded',
+            'captured' => true,
+            'paid' => true,
+            'refunded' => false,
+            'disputed' => false,
+        ];
+    }
+}

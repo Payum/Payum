@@ -3229,12 +3229,6 @@ parameters:
 			path: src/Payum/Sofort/Tests/SofortGatewayFactoryTest.php
 
 		-
-			message: '#^Right side of && is always true\.$#'
-			identifier: booleanAnd.rightAlwaysTrue
-			count: 1
-			path: src/Payum/Stripe/Action/StatusAction.php
-
-		-
 			message: '#^Instanceof between Payum\\Core\\Request\\Capture and Payum\\Core\\Request\\Capture will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
 			count: 1

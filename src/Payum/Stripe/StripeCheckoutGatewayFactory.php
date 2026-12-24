@@ -23,7 +23,7 @@ class StripeCheckoutGatewayFactory extends GatewayFactory
     protected function populateConfig(ArrayObject $config): void
     {
         if (! class_exists(Stripe::class)) {
-            throw new LogicException('You must install "stripe/stripe-php:~2.0|~3.0" library.');
+            throw new LogicException('You must install "stripe/stripe-php:^24.0" library.');
         }
 
         $config->defaults([
