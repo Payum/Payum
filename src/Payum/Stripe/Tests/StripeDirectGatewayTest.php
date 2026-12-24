@@ -21,11 +21,13 @@ use Payum\Core\Gateway\Capability;
 use Payum\Core\Handler\WebhookEvent;
 use Payum\Core\Model\CreditCard;
 use Payum\Core\Model\Customer;
+use Payum\Core\Model\Identity;
 use Payum\Core\Model\Payment;
 use Payum\Core\Model\PaymentMethodType;
 use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Payum;
 use Payum\Core\PayumBuilder;
+use Payum\Core\Reference\MerchantReference;
 use Payum\Core\Reply\HttpRedirect;
 use Payum\Core\Request\Capture;
 use Payum\Core\Request\GetHumanStatus;
@@ -44,12 +46,19 @@ use Payum\Stripe\Tests\Fixture\FakeStripe;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Stripe\ApiRequestor;
+use Stripe\Exception\ApiConnectionException;
+use Stripe\Exception\ApiErrorException;
 use Stripe\Exception\InvalidRequestException;
 use Stripe\HttpClient\CurlClient;
+use Stripe\PaymentIntent;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Throwable;
 use function array_column;
+use function array_key_last;
+use function implode;
 use function json_encode;
+use function preg_grep;
 use function serialize;
 use function strtolower;
 use function sys_get_temp_dir;
@@ -267,6 +276,158 @@ final class StripeDirectGatewayTest extends TestCase
         $result = $this->gateway()->execute(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')));
 
         $this->assertSame(PaymentStatus::Captured, $result->status);
+    }
+
+    /**
+     * @dataProvider provideKeys
+     */
+    public function testShouldNotChargeTwiceWhenTheConnectionIsLostAfterTheTotalChanged(?string $key): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer($this->challenge())->willAnswer(FakeStripe::intent('canceled'))->willHangUp();
+
+        $this->executeInANewRequest(CaptureCommand::forToken($token, idempotencyKey: $key), ApiConnectionException::class);
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'))->willAnswer(FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+            'amount' => 5000,
+            'amount_received' => 5000,
+        ]));
+        $this->executeInANewRequest(CaptureCommand::forToken($token, idempotencyKey: $key));
+
+        $this->assertSameCharge(3, 5);
+        $this->assertSame('pm_1', $this->stripe->sent[5]['params']['payment_method']);
+        $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
+    }
+
+    /**
+     * @dataProvider provideKeys
+     */
+    public function testShouldNotChargeTwiceWhenTheConnectionIsLostOnAnotherMethod(?string $key): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $this->stripe->willAnswer($this->failedChallenge());
+        $this->executeInANewRequest(CaptureCommand::forToken($token));
+
+        $retry = CaptureCommand::forToken($token, idempotencyKey: $key, paymentMethod: new TokenizedMethod('pm_2'));
+        $this->stripe->willAnswer($this->failedChallenge())->willHangUp();
+        $this->executeInANewRequest($retry, ApiConnectionException::class);
+
+        $this->stripe->willAnswer($this->failedChallenge())->willAnswer(FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+        ]));
+        $this->executeInANewRequest($retry);
+
+        $this->assertSameCharge(3, 5);
+        $this->assertSame('pm_2', $this->stripe->sent[5]['params']['payment_method']);
+        $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
+    }
+
+    /**
+     * @return iterable<string, array{string|null}>
+     */
+    public static function provideKeys(): iterable
+    {
+        yield 'with a key' => ['key-1'];
+        yield 'without a key' => [null];
+    }
+
+    public function testShouldSendARawCardTheSameWayWhenTheConnectionIsLost(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $this->stripe->willAnswer($this->failedChallenge());
+        $this->gateway()->execute(CaptureCommand::forToken($token));
+
+        $payment->setCreditCard($this->card());
+        $retry = new CaptureCommand($token, $payment, idempotencyKey: 'key-1');
+        $this->stripe->willAnswer($this->failedChallenge())->willAnswer($this->paymentMethod())->willHangUp();
+
+        try {
+            $this->gateway()->execute($retry);
+            $this->fail('The connection was lost.');
+        } catch (ApiConnectionException) {
+        }
+
+        $this->stripe->willAnswer($this->failedChallenge())->willAnswer($this->paymentMethod())->willAnswer(FakeStripe::intent('succeeded'));
+        $this->gateway()->execute($retry);
+
+        $this->assertSameCharge(3, 6);
+        $this->assertSameCharge(4, 7);
+        $this->assertNotContains($this->keyOf(3), [$this->keyOf(4)]);
+    }
+
+    public function testShouldLearnOfALostReplacementFromItsWebhook(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer($this->challenge())->willAnswer(FakeStripe::intent('canceled'))->willHangUp();
+        $this->executeInANewRequest(CaptureCommand::forToken($token), ApiConnectionException::class);
+
+        $replacement = FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+            'amount' => 5000,
+            'amount_received' => 5000,
+        ]);
+        $this->payum = $this->build(new ServerRequest('POST', 'https://shop.example.com/notify.php'));
+        $notify = $this->payum->getTokenIssuer()->create(TokenPurpose::Notify, 'stripe', $payment);
+        $event = static fn (string $id): NotifyCommand => NotifyCommand::forToken($notify)->withEvent(
+            WebhookEvent::verified([], 'evt_' . $id, 'payment_intent.succeeded', reference: $id, merchantReference: MerchantReference::of(new Identity($payment->getNumber(), Payment::class))),
+        );
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled', [
+            'id' => 'pi_0',
+        ]));
+        $this->gateway()->execute($event('pi_0'));
+        $this->assertSame('pi_1', $this->reload($payment)->getDetails()[StripeState::INTENT]['id']);
+
+        $this->stripe->willAnswer($replacement);
+        $this->gateway()->execute($event('pi_2'));
+        $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
+
+        $this->stripe->willAnswer($replacement);
+        $this->executeInANewRequest(CaptureCommand::forToken($token));
+        $this->assertSame('get', $this->stripe->sent[array_key_last($this->stripe->sent)]['method']);
+    }
+
+    public function testShouldNotReviveAPaymentTheMerchantCanceled(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $this->stripe->willAnswer($this->failedChallenge());
+        $this->executeInANewRequest(CaptureCommand::forToken($token));
+        $this->stripe->willAnswer($this->failedChallenge())->willHangUp();
+        $this->executeInANewRequest(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')), ApiConnectionException::class);
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $payment = $this->reload($payment);
+        $this->gateway()->execute(CancelCommand::forPayment($payment));
+        $this->storage()->update($payment);
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $this->executeInANewRequest(CaptureCommand::forToken($token));
+
+        $this->assertSame(PaymentStatus::Canceled, $this->reload($payment)->getStatus());
+        $this->assertSame('get', $this->stripe->sent[array_key_last($this->stripe->sent)]['method']);
+    }
+
+    public function testShouldCarryNothingOverToAnotherIntent(): void
+    {
+        $state = new ArrayObject();
+        StripeState::writeIntent($state, PaymentIntent::constructFrom(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'amount_refunded' => 1234,
+                'disputed' => true,
+            ]),
+        ])), 5000);
+        StripeState::writeDispute($state, 'lost');
+        StripeState::writeIntent($state, PaymentIntent::constructFrom(FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+            'latest_charge' => 'ch_2',
+        ])));
+
+        $this->assertSame(PaymentStatus::Captured, StripeState::status($state));
     }
 
     public function testShouldLeaveAPartialChargeAloneWhenTheCustomerComesBack(): void
@@ -683,6 +844,39 @@ final class StripeDirectGatewayTest extends TestCase
 
         $this->assertInstanceOf(HttpRedirect::class, $reply);
         $this->assertSame('https://hooks.stripe.com/3ds/1', $reply->getUrl());
+    }
+
+    /**
+     * Runs with everything read from storage again.
+     *
+     * @param class-string<Throwable>|null $throws
+     */
+    private function executeInANewRequest(CaptureCommand $command, ?string $throws = null): void
+    {
+        $this->payum = $this->build(new ServerRequest('GET', 'https://shop.example.com/capture.php'));
+        $thrown = null;
+
+        try {
+            $this->gateway()->execute($command);
+        } catch (ApiErrorException $e) {
+            $thrown = $e::class;
+        }
+
+        $this->assertSame($throws, $thrown);
+    }
+
+    private function assertSameCharge(int $first, int $second): void
+    {
+        $this->assertSame('post', $this->stripe->sent[$first]['method']);
+        $this->assertSame($this->stripe->sent[$first]['path'], $this->stripe->sent[$second]['path']);
+        $this->assertSame($this->stripe->sent[$first]['params'], $this->stripe->sent[$second]['params']);
+        $this->assertNotSame('', $this->keyOf($first));
+        $this->assertSame($this->keyOf($first), $this->keyOf($second));
+    }
+
+    private function keyOf(int $request): string
+    {
+        return implode('', preg_grep('/^Idempotency-Key: /', $this->stripe->sent[$request]['headers']) ?: []);
     }
 
     private function assertNoCardData(string $output): void

@@ -6,6 +6,7 @@ namespace Payum\Stripe\Tests\Fixture;
 
 use LogicException;
 use Stripe\ApiRequestor;
+use Stripe\Exception\ApiConnectionException;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\Util\Secret;
 use function array_shift;
@@ -23,7 +24,7 @@ final class FakeStripe implements ClientInterface
     public array $sent = [];
 
     /**
-     * @var list<array{0: int, 1: array<string, mixed>}>
+     * @var list<array{0: int, 1: array<string, mixed>}|null>
      */
     private array $responses = [];
 
@@ -41,6 +42,16 @@ final class FakeStripe implements ClientInterface
     public function willAnswer(array $body, int $status = 200): self
     {
         $this->responses[] = [$status, $body];
+
+        return $this;
+    }
+
+    /**
+     * Takes the request, and loses the connection before it can answer.
+     */
+    public function willHangUp(): self
+    {
+        $this->responses[] = null;
 
         return $this;
     }
@@ -72,7 +83,11 @@ final class FakeStripe implements ClientInterface
             'headers' => array_map(strval(...), $headers),
         ];
 
-        [$status, $body] = array_shift($this->responses) ?? throw new LogicException(sprintf('No answer queued for %s %s.', $method, $absUrl));
+        if ([] === $this->responses) {
+            throw new LogicException(sprintf('No answer queued for %s %s.', $method, $absUrl));
+        }
+
+        [$status, $body] = array_shift($this->responses) ?? throw new ApiConnectionException('Could not connect to Stripe.');
 
         return [json_encode($body, JSON_THROW_ON_ERROR), $status, []];
     }
