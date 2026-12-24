@@ -1,0 +1,43 @@
+{% extends layout ?: "@PayumCore/layout.html.twig" %}
+
+{% block payum_body %}
+    {{ parent() }}
+
+    {% set errors = errors|default({}) %}
+    {% set messages = {
+        holder: {required: 'Enter the name on the card.'},
+        number: {required: 'Enter the card number.', invalid: 'Check the card number.'},
+        expiry: {required: 'Enter the expiry date.', invalid: 'Enter the expiry date as MM/YY.', expired: 'This card has expired.'},
+        cvc: {required: 'Enter the security code.', invalid: 'Check the security code.'},
+    } %}
+
+    <form action="{{ actionUrl|default(token.targetUrl|default('')) }}" method="post" novalidate>
+        {% if errors is not empty %}
+            <div role="alert">
+                <p>Check these fields. For your security, enter the card number and the security code again.</p>
+                <ul>
+                    {% for field, error in errors %}
+                        <li><a href="#payum-card-{{ field }}">{{ messages[field][error] }}</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        {% for field in [
+            {name: 'holder', label: 'Name on card', autocomplete: 'cc-name', inputmode: 'text', value: holder.peek|default('')},
+            {name: 'number', label: 'Card number', autocomplete: 'cc-number', inputmode: 'numeric'},
+            {name: 'expiry', label: 'Expiry date (MM/YY)', autocomplete: 'cc-exp', inputmode: 'text', value: expiry.peek|default('')},
+            {name: 'cvc', label: 'Security code (CVC)', autocomplete: 'cc-csc', inputmode: 'numeric'},
+        ] %}
+            {% set id = 'payum-card-' ~ field.name %}
+            {% set error = errors[field.name]|default(null) %}
+            <p>
+                <label for="{{ id }}">{{ field.label }}</label>
+                <input type="text" id="{{ id }}" name="payum_card[{{ field.name }}]" value="{{ field.value|default('') }}" autocomplete="{{ field.autocomplete }}" inputmode="{{ field.inputmode }}" required{% if error %} aria-invalid="true" aria-describedby="{{ id }}-error"{% endif %}>
+                {% if error %}<span id="{{ id }}-error">{{ messages[field.name][error] }}</span>{% endif %}
+            </p>
+        {% endfor %}
+
+        <button type="submit">Pay</button>
+    </form>
+{% endblock %}

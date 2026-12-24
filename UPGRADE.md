@@ -148,7 +148,9 @@
     too. A ported action names its template by returning a
     `Payum\Core\Result\NextAction\RenderTemplate` result, which the same renderer resolves.
   * A handler is given its token on `Context::token()` rather than dispatching `GetToken`.
-  * `ObtainCreditCard` is unchanged: it stays with the framework integration for 2.0.
+  * `ObtainCreditCard` is unchanged: it stays with the framework integration for 2.0. An application without
+    one can add `Payum\Core\Action\ObtainCreditCardAction` to a gateway, which shows
+    [Payum's card form](docs/working-with-sensitive-information.md#use-payums-card-form).
 * The current time is read through a PSR-20 clock. `Psr\Clock\ClockInterface` is registered in the global
   container as a `Payum\Core\Clock\SystemClock`; register any other implementation with
   `PayumBuilder::addGlobalService(ClockInterface::class, $clock)` — or from your own global container — and
