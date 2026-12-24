@@ -9,16 +9,25 @@ use Payum\Core\Exception\WebhookNotVerifiedException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Handler\NotifyHandlerInterface;
 use Payum\Core\Handler\WebhookEvent;
+use Payum\Core\Model\StoredPaymentMethodInterface;
+use Payum\Core\Model\SubscriptionInterface;
 use Payum\Core\Result\NotifyResult;
 use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Stripe\StripeApi;
 use Payum\Stripe\StripeFailure;
+use Payum\Stripe\StripePaymentMethod;
 use Payum\Stripe\StripePayments;
 use Payum\Stripe\StripeState;
+use Payum\Stripe\StripeSubscriptions;
 use Psr\Http\Message\ServerRequestInterface;
+use Stripe\Event;
 use Stripe\Exception\SignatureVerificationException;
 use Stripe\Exception\UnexpectedValueException;
+use Stripe\Invoice;
 use Stripe\PaymentIntent;
+use Stripe\SetupIntent;
+use Stripe\Subscription;
+use function in_array;
 use function str_starts_with;
 
 final class NotifyHandler implements NotifyHandlerInterface
@@ -31,6 +40,7 @@ final class NotifyHandler implements NotifyHandlerInterface
     public function __construct(
         private readonly StripeApi $api,
         private readonly StripePayments $payments,
+        private readonly StripeSubscriptions $subscriptions,
     ) {
     }
 
@@ -48,13 +58,27 @@ final class NotifyHandler implements NotifyHandlerInterface
             $event,
             $event['id'],
             $event['type'],
-            reference: PaymentIntent::OBJECT_NAME === ($object['object'] ?? null) ? $object['id'] : ($object['payment_intent'] ?? null),
-            merchantReference: $object['metadata'][self::MERCHANT_REFERENCE] ?? null,
+            reference: match ($object['object'] ?? null) {
+                PaymentIntent::OBJECT_NAME, SetupIntent::OBJECT_NAME, Subscription::OBJECT_NAME => $object['id'],
+                Invoice::OBJECT_NAME => $object['parent']['subscription_details']['subscription'] ?? null,
+                default => $object['payment_intent'] ?? null,
+            },
+            merchantReference: $object['metadata'][self::MERCHANT_REFERENCE]
+                ?? $object['parent']['subscription_details']['metadata'][self::MERCHANT_REFERENCE]
+                ?? null,
         );
     }
 
     public function handle(NotifyCommand $command, WebhookEvent $event, Context $context): NotifyResult
     {
+        if (in_array($event->type, [Event::INVOICE_PAID, Event::INVOICE_PAYMENT_FAILED], true) || str_starts_with((string) $event->type, 'customer.subscription.')) {
+            return $this->subscriptions->notify($event, $context);
+        }
+
+        if (Event::SETUP_INTENT_SUCCEEDED === $event->type) {
+            return $this->handleSetup($event, $context);
+        }
+
         if (null === $event->reference || ! (str_starts_with((string) $event->type, 'payment_intent.') || str_starts_with((string) $event->type, 'charge.'))) {
             return NotifyResult::ignored();
         }
@@ -87,5 +111,39 @@ final class NotifyHandler implements NotifyHandlerInterface
         $method = $this->payments->storedPaymentMethod($context, $intent);
 
         return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
+    }
+
+    private function handleSetup(WebhookEvent $event, Context $context): NotifyResult
+    {
+        $subject = $context->subject();
+
+        if (null === $subject) {
+            return null === $event->merchantReference ? NotifyResult::ignored() : NotifyResult::retry();
+        }
+
+        $known = StripeState::setup($context->state());
+
+        if (null === $event->reference || null === $known || $known['id'] !== $event->reference) {
+            return NotifyResult::ignored();
+        }
+
+        if ($subject instanceof SubscriptionInterface) {
+            $id = StripeSubscriptions::id($subject);
+
+            return null === $id ? NotifyResult::ignored() : $this->subscriptions->report($context, $id);
+        }
+
+        // A late delivery must not bring back a method that was deleted after it was saved.
+        if (! $subject instanceof StoredPaymentMethodInterface || null !== $subject->getReference()) {
+            return NotifyResult::ignored();
+        }
+
+        $setup = $this->api->retrieveSetup($event->reference);
+        $method = SetupIntent::STATUS_SUCCEEDED === $setup->status ? StripePaymentMethod::fromSetup($setup) : null;
+        StripeState::writeSetup($context->state(), $setup);
+
+        return $method instanceof StoredPaymentMethodDetails
+            ? NotifyResult::handled(transactionId: $setup->id)->withStoredPaymentMethod($method)
+            : NotifyResult::ignored();
     }
 }

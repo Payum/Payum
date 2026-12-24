@@ -104,7 +104,7 @@ final class StripePayments
      */
     public function customer(Context $context): ?string
     {
-        $customer = $context->customer();
+        $customer = $context->storedPaymentMethod()?->getCustomer() ?? $context->customer();
 
         if (null === $customer) {
             return null;
