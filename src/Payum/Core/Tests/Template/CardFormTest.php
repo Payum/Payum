@@ -161,7 +161,7 @@ final class CardFormTest extends TestCase
             $this->assertNotSame('', $page->evaluate('string(//label[@for=string(' . $input . '/@id)])'));
         }
 
-        $this->assertSame(0.0, $page->evaluate('count(//*[@role="alert"])'));
+        $this->assertFalse($page->evaluate('boolean(//*[@role="alert"])'));
     }
 
     /**
