@@ -1,0 +1,109 @@
+{% extends layout %}
+
+{% set is_setup = 'setup' == mode %}
+
+{% block payum_body %}
+    {{ parent() }}
+
+    <form
+        id="payum-stripe-form"
+        action="{{ returnUrl }}"
+        method="post"
+        data-publishable-key="{{ publishableKey }}"
+        data-client-secret="{{ clientSecret }}"
+        data-return-url="{{ returnUrl }}"
+        data-mode="{{ mode }}"
+        aria-labelledby="payum-stripe-title"
+    >
+        <h1 id="payum-stripe-title">{% block payum_stripe_title %}{{ is_setup ? 'Save a payment method' : 'Pay' }}{% endblock %}</h1>
+
+        {% if subject.description|default %}
+            <p>{{ subject.description }}</p>
+        {% endif %}
+
+        <div id="payum-stripe-element" role="group" aria-label="Payment details"></div>
+
+        <p id="payum-stripe-error" role="alert">{{ error }}</p>
+
+        <button id="payum-stripe-submit" type="submit" aria-describedby="payum-stripe-error" disabled>
+            {%- block payum_stripe_button %}{{ is_setup ? 'Save' : 'Pay' }}{% endblock -%}
+        </button>
+
+        <noscript><p>Turn on JavaScript in your browser to continue.</p></noscript>
+    </form>
+{% endblock %}
+
+{% block payum_vendor_javascripts %}
+    {{ parent() }}
+
+    <script src="https://js.stripe.com/endive/stripe.js"></script>
+{% endblock %}
+
+{% block payum_javascripts %}
+    {{ parent() }}
+
+    <script>
+        (function () {
+            const form = document.getElementById('payum-stripe-form');
+            const button = document.getElementById('payum-stripe-submit');
+            const error = document.getElementById('payum-stripe-error');
+            const { publishableKey, clientSecret, returnUrl, mode } = form.dataset;
+            const failed = 'Something went wrong. Reload the page and try again.';
+
+            function busy(isBusy) {
+                button.disabled = isBusy;
+                form.setAttribute('aria-busy', String(isBusy));
+            }
+
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+            });
+
+            if ('undefined' === typeof Stripe) {
+                error.textContent = failed;
+
+                return;
+            }
+
+            const stripe = Stripe(publishableKey);
+            const elements = stripe.elements({ clientSecret });
+            const element = elements.create('payment');
+
+            element.on('ready', function () {
+                busy(false);
+            });
+            element.on('loaderror', function (event) {
+                error.textContent = event.error.message || failed;
+            });
+            element.mount('#payum-stripe-element');
+
+            form.addEventListener('submit', async function () {
+                if (button.disabled) {
+                    return;
+                }
+
+                busy(true);
+                error.textContent = '';
+
+                try {
+                    const options = { elements, confirmParams: { return_url: returnUrl } };
+                    const result = 'setup' === mode ? await stripe.confirmSetup(options) : await stripe.confirmPayment(options);
+                    const intent = result.error && (result.error.payment_intent || result.error.setup_intent);
+
+                    // Finished in another tab: the return page reads what became of it.
+                    if (intent && ['succeeded', 'processing', 'requires_capture'].includes(intent.status)) {
+                        window.location.assign(returnUrl);
+
+                        return;
+                    }
+
+                    error.textContent = (result.error && result.error.message) || failed;
+                } catch (exception) {
+                    error.textContent = failed;
+                }
+
+                busy(false);
+            });
+        })();
+    </script>
+{% endblock %}
