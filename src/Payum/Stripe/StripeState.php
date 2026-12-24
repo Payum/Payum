@@ -13,6 +13,7 @@ use Stripe\PaymentIntent;
 use function in_array;
 use function is_array;
 use function is_string;
+use function max;
 use function str_starts_with;
 
 /**
@@ -29,16 +30,22 @@ final class StripeState
      * Leaves out the client secret, which lets whoever holds it act on the payment.
      *
      * @param ArrayAccess<string, mixed> $state
+     * @param int|null $total what the whole payment comes to, when the intent may be for a part of it
      */
-    public static function writeIntent(ArrayAccess $state, PaymentIntent $intent): void
+    public static function writeIntent(ArrayAccess $state, PaymentIntent $intent, ?int $total = null): void
     {
         $previous = is_array($state[self::INTENT] ?? null) ? $state[self::INTENT] : [];
+
+        if ($intent->id === ($previous['id'] ?? null)) {
+            $total = $previous['amount'];
+        }
+
         $charge = $intent->latest_charge ?? null;
 
         $state[self::INTENT] = [
             'id' => $intent->id,
             'status' => $intent->status,
-            'amount' => $intent->amount,
+            'amount' => max($intent->amount, $total ?? 0),
             'amount_received' => $intent->amount_received ?? 0,
             'currency' => $intent->currency,
             'charge' => $charge instanceof Charge ? $charge->id : $charge,

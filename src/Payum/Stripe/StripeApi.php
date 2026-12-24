@@ -17,6 +17,8 @@ use function array_filter;
 
 final class StripeApi
 {
+    private const EXPAND = ['latest_charge', 'payment_method'];
+
     private ?StripeClient $client = null;
 
     public function __construct(
@@ -46,14 +48,14 @@ final class StripeApi
     public function createIntent(array $params, ?string $idempotencyKey = null): PaymentIntent
     {
         return $this->client()->paymentIntents->create($params + [
-            'expand' => ['latest_charge'],
+            'expand' => self::EXPAND,
         ], self::options($idempotencyKey));
     }
 
     public function retrieveIntent(string $id): PaymentIntent
     {
         return $this->client()->paymentIntents->retrieve($id, [
-            'expand' => ['latest_charge'],
+            'expand' => self::EXPAND,
         ]);
     }
 
@@ -64,14 +66,14 @@ final class StripeApi
     {
         return $this->client()->paymentIntents->capture($id, array_filter([
             'amount_to_capture' => $amount,
-            'expand' => ['latest_charge'],
+            'expand' => self::EXPAND,
         ], static fn (mixed $value): bool => null !== $value), self::options($idempotencyKey));
     }
 
     public function cancelIntent(string $id, ?string $idempotencyKey = null): PaymentIntent
     {
         return $this->client()->paymentIntents->cancel($id, [
-            'expand' => ['latest_charge'],
+            'expand' => self::EXPAND,
         ], self::options($idempotencyKey));
     }
 

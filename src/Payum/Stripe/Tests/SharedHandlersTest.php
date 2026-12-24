@@ -16,11 +16,15 @@ use Payum\Core\Exception\WebhookNotVerifiedException;
 use Payum\Core\Gateway;
 use Payum\Core\Model\Customer;
 use Payum\Core\Model\Payment;
+use Payum\Core\Model\PaymentMethodType;
 use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Payum;
 use Payum\Core\PayumBuilder;
 use Payum\Core\Request\GetHumanStatus;
 use Payum\Core\Result\FailureReason;
+use Payum\Core\Result\NextAction;
+use Payum\Core\Result\NextAction\Challenge;
+use Payum\Core\Result\NextAction\Redirect;
 use Payum\Core\Result\PaymentStatus;
 use Payum\Core\Result\Result;
 use Payum\Core\Result\StoredPaymentMethodDetails;
@@ -33,14 +37,18 @@ use Payum\Stripe\Tests\Fixture\PlainStripeConfig;
 use PHPUnit\Framework\TestCase;
 use Stripe\ApiRequestor;
 use Stripe\Exception\ApiConnectionException;
+use Stripe\Exception\ApiErrorException;
 use Stripe\Exception\AuthenticationException;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\HttpClient\CurlClient;
 use Stripe\PaymentIntent;
 use Stripe\Stripe;
 use Stripe\Util\ApiVersion;
+use function array_map;
+use function array_values;
 use function hash_hmac;
 use function json_encode;
+use function preg_grep;
 use function sys_get_temp_dir;
 use function time;
 use function uniqid;
@@ -384,7 +392,120 @@ final class SharedHandlersTest extends TestCase
         $this->assertArrayNotHasKey(StripeState::INTENT, $payment->getDetails());
     }
 
-    private function paymentWithMethod(?string $reference = null, ?string $customerId = null): Payment
+    /**
+     * @dataProvider provideNextActions
+     *
+     * @param class-string<NextAction> $expected
+     */
+    public function testShouldSendTheCustomerAwayToAuthenticateOrApprove(string $type, string $expected): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('requires_action', [
+            'payment_method' => [
+                'id' => 'pm_1',
+                'object' => 'payment_method',
+                'type' => $type,
+            ],
+            'next_action' => [
+                'type' => 'redirect_to_url',
+                'redirect_to_url' => [
+                    'url' => 'https://hooks.stripe.com/redirect/1',
+                ],
+            ],
+        ]));
+
+        $token = $this->payum->prepare('stripe', $this->paymentWithMethod('pm_1', 'cus_1'), 'done.php');
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+
+        $this->assertSame(PaymentStatus::Pending, $result->status);
+        $this->assertInstanceOf($expected, $result->next);
+        $this->assertSame($token->getTargetUrl(), $this->stripe->sent[0]['params']['return_url']);
+    }
+
+    /**
+     * @return iterable<string, array{string, class-string<NextAction>}>
+     */
+    public static function provideNextActions(): iterable
+    {
+        yield 'a card runs 3-D Secure' => ['card', Challenge::class];
+        yield 'another method is approved elsewhere' => ['ideal', Redirect::class];
+    }
+
+    public function testShouldNotStartAnAuthenticationTheCustomerCannotFinish(): void
+    {
+        $this->stripe->willDecline('payment_intent_action_required');
+
+        $payment = $this->paymentWithMethod('pm_1', 'cus_1', PaymentMethodType::Card);
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($payment, initiator: Initiator::Customer));
+
+        $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
+        $this->assertSame('true', $this->stripe->sent[0]['params']['error_on_requires_action']);
+        $this->assertSame(['card'], $this->stripe->sent[0]['params']['allowed_payment_method_types']);
+        $this->assertArrayNotHasKey('automatic_payment_methods', $this->stripe->sent[0]['params']);
+    }
+
+    public function testShouldReportWhatBecameOfAPaymentThatWasAlreadyRefunded(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'amount_refunded' => 1234,
+            ]),
+        ]));
+
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($this->paymentWithMethod('pm_1', 'cus_1')));
+
+        $this->assertSame(PaymentStatus::Refunded, $result->status);
+    }
+
+    public function testShouldMeasureAPartialChargeAgainstTheWholePayment(): void
+    {
+        $intent = PaymentIntent::constructFrom(FakeStripe::intent('succeeded', [
+            'amount' => 500,
+            'amount_received' => 500,
+        ]));
+        $state = new ArrayObject();
+
+        StripeState::writeIntent($state, $intent, 1234);
+        StripeState::writeIntent($state, $intent);
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, StripeState::status($state));
+    }
+
+    public function testShouldCreateTheSameCustomerWhenAKeyIsTriedAgain(): void
+    {
+        $customer = [
+            'id' => 'cus_1',
+            'object' => 'customer',
+        ];
+        $outage = [
+            'error' => [
+                'type' => 'api_error',
+                'message' => 'Something went wrong on Stripe\'s end.',
+            ],
+        ];
+        $this->stripe->willAnswer($customer)->willAnswer($outage, 500);
+        $this->stripe->willAnswer($customer)->willAnswer(FakeStripe::intent('succeeded'));
+
+        $capture = CaptureCommand::forPayment($this->paymentWithMethod(), idempotencyKey: 'key-1', initiator: Initiator::Customer);
+
+        try {
+            $this->gateway()->execute($capture);
+            $this->fail('Stripe was down.');
+        } catch (ApiErrorException) {
+        }
+
+        $this->gateway()->execute($capture);
+
+        $keys = array_map(
+            static fn (array $request): array => array_values(preg_grep('/^Idempotency-Key/', $request['headers']) ?: []),
+            $this->stripe->sent,
+        );
+
+        $this->assertSame($keys[0], $keys[2]);
+        $this->assertSame(['Idempotency-Key: key-1'], $keys[1]);
+        $this->assertNotSame($keys[0], $keys[1]);
+    }
+
+    private function paymentWithMethod(?string $reference = null, ?string $customerId = null, ?PaymentMethodType $type = null): Payment
     {
         $customer = new Customer();
         $customer->setCustomerId('42');
@@ -397,7 +518,7 @@ final class SharedHandlersTest extends TestCase
         $method->setCustomer($customer);
 
         if (null !== $reference) {
-            $method->apply(StoredPaymentMethodDetails::active($reference));
+            $method->apply(StoredPaymentMethodDetails::active($reference, type: $type));
         }
 
         $payment = $this->payment([]);

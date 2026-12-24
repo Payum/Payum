@@ -47,7 +47,7 @@ final class StripeFailure
     public static function create(?string $code, ?string $declineCode, ?string $message): Failure
     {
         $reason = match ($declineCode ?? $code) {
-            'authentication_required', 'payment_intent_authentication_failure', 'setup_intent_authentication_failure' => FailureReason::AuthenticationRequired,
+            'authentication_required', 'payment_intent_action_required', 'payment_intent_authentication_failure', 'setup_intent_authentication_failure' => FailureReason::AuthenticationRequired,
             'expired_card' => FailureReason::ExpiredCard,
             'insufficient_funds' => FailureReason::InsufficientFunds,
             'fraudulent', 'stolen_card', 'lost_card', 'pickup_card', 'merchant_blacklist' => FailureReason::Fraud,
