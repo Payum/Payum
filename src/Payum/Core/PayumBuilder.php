@@ -80,6 +80,7 @@ use Payum\Paypal\ProHosted\Nvp\PaypalProHostedGatewayFactory;
 use Payum\Paypal\Rest\PaypalRestGatewayFactory;
 use Payum\Sofort\SofortGatewayFactory;
 use Payum\Stripe\StripeCheckoutGatewayFactory;
+use Payum\Stripe\StripeDirectGatewayFactory;
 use Payum\Stripe\StripeJsGatewayFactory;
 use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerExceptionInterface;
@@ -943,6 +944,7 @@ class PayumBuilder
             'offline' => OfflineGatewayFactory::class,
             'payex' => PayexGatewayFactory::class,
             'stripe_checkout' => StripeCheckoutGatewayFactory::class,
+            'stripe_direct' => StripeDirectGatewayFactory::class,
             'stripe_js' => StripeJsGatewayFactory::class,
             'sofort' => SofortGatewayFactory::class,
         ];

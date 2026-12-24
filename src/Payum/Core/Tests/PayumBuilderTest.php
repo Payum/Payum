@@ -58,6 +58,7 @@ use Payum\Paypal\Masspay\Nvp\PaypalMasspayGatewayFactory;
 use Payum\Paypal\ProCheckout\Nvp\PaypalProCheckoutGatewayFactory;
 use Payum\Paypal\Rest\PaypalRestGatewayFactory;
 use Payum\Stripe\StripeCheckoutGatewayFactory;
+use Payum\Stripe\StripeDirectGatewayFactory;
 use Payum\Stripe\StripeJsGatewayFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -172,6 +173,9 @@ final class PayumBuilderTest extends TestCase
 
         $this->assertArrayHasKey('stripe_checkout', $factories);
         $this->assertInstanceOf(StripeCheckoutGatewayFactory::class, $factories['stripe_checkout']);
+
+        $this->assertArrayHasKey('stripe_direct', $factories);
+        $this->assertInstanceOf(StripeDirectGatewayFactory::class, $factories['stripe_direct']);
 
         $this->assertArrayHasKey('stripe_js', $factories);
         $this->assertInstanceOf(StripeJsGatewayFactory::class, $factories['stripe_js']);

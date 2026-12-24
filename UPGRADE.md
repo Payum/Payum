@@ -173,6 +173,40 @@
   `PartiallyCaptured`, `PartiallyRefunded`, `Disputed` and `ChargedBack`. A 1.x `GetHumanStatus` answered
   from a recorded status reads the partial ones as captured and refunded, and `Disputed` and `ChargedBack`
   as unknown. Write any `match` over `PaymentStatus` with a `default` arm, because the set can grow.
+* The `stripe_direct` factory is registered by `PayumBuilder`, so `addGateway()` takes `'factory' =>
+  'stripe_direct'` without `addGatewayFactory()`. It also turns the card a customer types in into a token,
+  which 1.x failed to do. If you registered `CreateTokenForCreditCardAction` yourself to work around that,
+  remove it.
+* `Payum\Stripe\StripeDirectGatewayFactory` is deprecated and removed in 3.0. Register the gateway with a
+  config object. Payments the old factory made can still be refunded and synced, and are never charged again.
+
+  ```php
+  // Before
+  $builder->addGateway('stripe', [
+      'factory' => 'stripe_direct',
+      'publishable_key' => 'pk_…',
+      'secret_key' => 'sk_…',
+  ]);
+
+  // After
+  $builder->registerGateway('stripe', new StripeDirectConfig(
+      publishableKey: 'pk_…',
+      secretKey: 'sk_…',
+      webhookSecret: 'whsec_…',
+  ));
+  ```
+
+  | 1.x option | `StripeDirectConfig` |
+  | --- | --- |
+  | `publishable_key` | `publishableKey` |
+  | `secret_key` | `secretKey` |
+  | none | `webhookSecret`, optional: the signing secret of your webhook endpoint |
+
+  * The new gateway charges through PaymentIntents, so a card can need 3-D Secure. The customer comes back
+    to the capture URL, which `Payum::capture()` handles.
+  * A `CreditCard` that carries only a token, which 1.x used for a Stripe customer id, is not charged. Link
+    the payment to a [stored payment method](docs/stored-payment-methods.md) instead.
+  * Capture a payment that 1.x authorized but did not capture in the Stripe Dashboard, then sync it.
 * Tokens are minted for a purpose: `Payum\Core\Security\TokenIssuerInterface::create(TokenPurpose $purpose,
   string $gatewayName, ?object $subject = null, ?string $afterPath = null, array $afterParameters = [],
   ?string $finalPath = null, array $finalParameters = [])`, with `Payum\Core\Security\TokenPurpose` naming
