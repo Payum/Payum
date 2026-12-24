@@ -11,11 +11,14 @@ use Payum\Core\Command\AuthorizeCommand;
 use Payum\Core\Command\CancelCommand;
 use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\ChargeReason;
+use Payum\Core\Command\NotifyCommand;
 use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Command\RefundCommand;
+use Payum\Core\Command\SyncCommand;
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Gateway;
 use Payum\Core\Gateway\Capability;
+use Payum\Core\Handler\WebhookEvent;
 use Payum\Core\Model\CreditCard;
 use Payum\Core\Model\Customer;
 use Payum\Core\Model\Payment;
@@ -31,6 +34,7 @@ use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\NextAction\Challenge;
 use Payum\Core\Result\PaymentStatus;
 use Payum\Core\Result\StoredPaymentMethodDetails;
+use Payum\Core\Security\TokenInterface;
 use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
 use Payum\Stripe\StripeDirectConfig;
@@ -47,6 +51,7 @@ use Symfony\Component\HttpFoundation\Request;
 use function array_column;
 use function json_encode;
 use function serialize;
+use function strtolower;
 use function sys_get_temp_dir;
 use function uniqid;
 
@@ -139,6 +144,166 @@ final class StripeDirectGatewayTest extends TestCase
 
         $this->assertInstanceOf(Challenge::class, $result->next);
         $this->assertSame(['post', 'get'], array_column($this->stripe->sent, 'method'));
+    }
+
+    /**
+     * @dataProvider provideWhoSeesThePaymentFirst
+     *
+     * @param callable(self, Payment, TokenInterface): void $see
+     */
+    public function testShouldMeasureAnOldChallengeAgainstTheRaisedTotal(callable $see): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+
+        $see($this, $payment, $token);
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $this->reload($payment)->getStatus());
+        $this->assertCount(2, $this->stripe->sent);
+    }
+
+    /**
+     * @return iterable<string, array{callable(self, Payment, TokenInterface): void}>
+     */
+    public static function provideWhoSeesThePaymentFirst(): iterable
+    {
+        yield 'the customer coming back' => [static function (self $test, Payment $payment, TokenInterface $token): void {
+            $test->gateway()->execute(CaptureCommand::forToken($token));
+        }];
+        yield 'a webhook' => [static function (self $test, Payment $payment): void {
+            $token = $test->payum->getTokenIssuer()->create(TokenPurpose::Notify, 'stripe', $payment);
+            $test->gateway()->execute(NotifyCommand::forToken($token)->withEvent(
+                WebhookEvent::verified([], 'evt_1', 'payment_intent.succeeded', reference: 'pi_1'),
+            ));
+        }];
+        yield 'a sync' => [static function (self $test, Payment $payment): void {
+            $test->gateway()->execute(SyncCommand::forPayment($payment));
+            $test->storage()->update($payment);
+        }];
+    }
+
+    /**
+     * @dataProvider provideChanges
+     */
+    public function testShouldStartOverWhenThePaymentChangesDuringAChallenge(int $total, string $currency): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount($total);
+        $payment->setCurrencyCode($currency);
+        $this->stripe->willAnswer($this->challenge())->willAnswer($this->challenge());
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $this->stripe->willAnswer(FakeStripe::intent('requires_action', [
+            'id' => 'pi_2',
+            'amount' => $total,
+        ]));
+
+        // An update on the way records nothing that would hide the change.
+        $this->gateway()->execute(SyncCommand::forPayment($payment));
+        $this->storage()->update($payment);
+        $this->gateway()->execute(CaptureCommand::forToken($token, idempotencyKey: 'key-1'));
+
+        $this->assertSame('/v1/payment_intents/pi_1/cancel', $this->stripe->sent[3]['path']);
+        $this->assertSame($total, $this->stripe->sent[4]['params']['amount']);
+        $this->assertSame(strtolower($currency), $this->stripe->sent[4]['params']['currency']);
+        $this->assertSame('pm_1', $this->stripe->sent[4]['params']['payment_method']);
+        $this->assertNotContains('Idempotency-Key: key-1', $this->stripe->sent[4]['headers']);
+        $this->assertSame('pi_2', $this->reload($payment)->getDetails()[StripeState::INTENT]['id']);
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function provideChanges(): iterable
+    {
+        yield 'a raised total' => [5000, 'EUR'];
+        yield 'a lowered total' => [1000, 'EUR'];
+        yield 'another currency' => [1234, 'USD'];
+    }
+
+    public function testShouldNotChargeASecondTimeWhenTheCustomerFinishesDuringTheCancel(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer($this->challenge());
+        $this->stripe->willAnswer([
+            'error' => [
+                'type' => 'invalid_request_error',
+                'code' => 'payment_intent_unexpected_state',
+                'message' => 'You cannot cancel this PaymentIntent because it has a status of succeeded.',
+            ],
+        ], 400);
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $result->status);
+        $this->assertCount(4, $this->stripe->sent);
+    }
+
+    public function testShouldAskForAMethodAgainWhenStripeTakesTheOldOneOnlyOnce(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer($this->challenge())->willAnswer(FakeStripe::intent('canceled'));
+        $this->stripe->willAnswer([
+            'error' => [
+                'type' => 'invalid_request_error',
+                'message' => 'This PaymentMethod may not be used again.',
+            ],
+        ], 400);
+
+        $this->assertSame(PaymentStatus::Canceled, $this->gateway()->execute(CaptureCommand::forToken($token))->status);
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+            'amount' => 5000,
+            'amount_received' => 5000,
+        ]));
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')));
+
+        $this->assertSame(PaymentStatus::Captured, $result->status);
+    }
+
+    public function testShouldLeaveAPartialChargeAloneWhenTheCustomerComesBack(): void
+    {
+        [$payment, $token] = $this->challengedPayment(500);
+        $partial = [
+            'amount' => 500,
+        ] + $this->challenge();
+        $this->stripe->willAnswer($partial)->willAnswer($partial);
+
+        $this->assertInstanceOf(Challenge::class, $this->gateway()->execute(CaptureCommand::forToken($token))->next);
+
+        $payment->setTotalAmount(5000);
+        $this->storage()->update($payment);
+
+        $this->assertInstanceOf(Challenge::class, $this->gateway()->execute(CaptureCommand::forToken($token))->next);
+        $this->assertSame(['post', 'get', 'get'], array_column($this->stripe->sent, 'method'));
+    }
+
+    public function testShouldStayCapturedWhenTheTotalChangesAfterwards(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'))->willAnswer(FakeStripe::intent('succeeded'));
+
+        $payment = $this->payment();
+        $this->gateway()->execute(CaptureCommand::forPayment($payment, paymentMethod: new TokenizedMethod('pm_1')));
+        $payment->setTotalAmount(5000);
+
+        $this->assertSame(PaymentStatus::Captured, $this->gateway()->execute(SyncCommand::forPayment($payment))->status);
+    }
+
+    public function testShouldMeasureACapturedAuthorizationAgainstTheRaisedTotal(): void
+    {
+        $payment = $this->authorizedPayment();
+        $payment->setTotalAmount(5000);
+        $this->stripe->willAnswer(FakeStripe::intent('requires_capture'))->willAnswer(FakeStripe::intent('succeeded'));
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $this->gateway()->execute(CaptureCommand::forPayment($payment))->status);
     }
 
     public function testShouldGiveUpTheFirstAttemptWhenTheCustomerComesWithAnotherMethod(): void
@@ -524,6 +689,22 @@ final class StripeDirectGatewayTest extends TestCase
     {
         $this->assertStringNotContainsString(self::NUMBER, $output);
         $this->assertDoesNotMatchRegularExpression('/\b' . self::CVC . '\b/', $output);
+    }
+
+    /**
+     * @return array{Payment, TokenInterface}
+     */
+    private function challengedPayment(?int $amount = null): array
+    {
+        $this->stripe->willAnswer((null === $amount ? [] : [
+            'amount' => $amount,
+        ]) + $this->challenge());
+
+        $payment = $this->payment();
+        $token = $this->payum->prepare('stripe', $payment, 'done.php');
+        $this->gateway()->execute(new CaptureCommand($token, $payment, $amount, paymentMethod: new TokenizedMethod('pm_1')));
+
+        return [$payment, $token];
     }
 
     private function authorizedPayment(): Payment

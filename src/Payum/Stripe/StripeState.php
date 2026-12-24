@@ -30,14 +30,16 @@ final class StripeState
      * Leaves out the client secret, which lets whoever holds it act on the payment.
      *
      * @param ArrayAccess<string, mixed> $state
-     * @param int|null $total what the whole payment comes to, when the intent may be for a part of it
+     * @param int|null $total what the whole payment comes to now. It is recorded when the intent starts and when
+     *                        it is paid, and a change after that says nothing about what was paid
      */
     public static function writeIntent(ArrayAccess $state, PaymentIntent $intent, ?int $total = null): void
     {
         $previous = is_array($state[self::INTENT] ?? null) ? $state[self::INTENT] : [];
+        $firstSuccess = PaymentIntent::STATUS_SUCCEEDED === $intent->status && PaymentIntent::STATUS_SUCCEEDED !== ($previous['status'] ?? null);
 
-        if ($intent->id === ($previous['id'] ?? null)) {
-            $total = $previous['amount'];
+        if ($intent->id === ($previous['id'] ?? null) && (null === $total || ! $firstSuccess)) {
+            $total = $previous['total'] ?? null;
         }
 
         $charge = $intent->latest_charge ?? null;
@@ -45,7 +47,8 @@ final class StripeState
         $state[self::INTENT] = [
             'id' => $intent->id,
             'status' => $intent->status,
-            'amount' => max($intent->amount, $total ?? 0),
+            'amount' => $intent->amount,
+            'total' => $total,
             'amount_received' => $intent->amount_received ?? 0,
             'currency' => $intent->currency,
             'charge' => $charge instanceof Charge ? $charge->id : $charge,
@@ -116,7 +119,7 @@ final class StripeState
                 (bool) ($intent['disputed'] ?? false) && ! in_array($intent['dispute_status'] ?? null, [Dispute::STATUS_WON, Dispute::STATUS_WARNING_CLOSED], true) => PaymentStatus::Disputed,
                 $intent['amount_refunded'] > 0 && $intent['amount_refunded'] >= $intent['amount_received'] => PaymentStatus::Refunded,
                 $intent['amount_refunded'] > 0 => PaymentStatus::PartiallyRefunded,
-                $intent['amount_received'] < $intent['amount'] => PaymentStatus::PartiallyCaptured,
+                $intent['amount_received'] < max($intent['amount'], $intent['total'] ?? 0) => PaymentStatus::PartiallyCaptured,
                 default => PaymentStatus::Captured,
             },
             default => PaymentStatus::Unknown,

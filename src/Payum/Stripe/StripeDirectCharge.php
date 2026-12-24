@@ -11,14 +11,17 @@ use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Model\CreditCardInterface;
+use Payum\Core\Model\PaymentInterface;
 use Payum\Core\Result\PaymentStatus;
 use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\PaymentIntent;
 use Stripe\PaymentMethod;
 use function array_filter;
 use function get_debug_type;
 use function hash;
 use function sprintf;
+use function strtolower;
 use function substr;
 
 /**
@@ -74,24 +77,40 @@ final class StripeDirectCharge
                     $context->idempotencyKey(),
                 ) : $intent;
             case PaymentIntent::STATUS_REQUIRES_ACTION:
-                if (! $retry) {
+                if (! $retry && ! self::hasChanged($context)) {
                     return $intent;
                 }
 
-                // The customer could still finish the first attempt and pay twice.
-                $this->api->cancelIntent($id);
+                try {
+                    // The customer could still finish the first attempt and pay twice.
+                    $canceled = $this->api->cancelIntent($id);
+                } catch (ApiErrorException $e) {
+                    if ('payment_intent_unexpected_state' !== $e->getStripeCode()) {
+                        throw $e;
+                    }
 
-                return $this->start($command, $context);
+                    $intent = $this->api->retrieveIntent($id);
+
+                    return PaymentIntent::STATUS_REQUIRES_ACTION === $intent->status ? throw $e : $intent;
+                }
+
+                try {
+                    return $this->start($command, $context, $intent);
+                } catch (InvalidRequestException $e) {
+                    // Stripe can refuse to take a method a second time that was never saved. The customer then
+                    // has to give one again.
+                    return $retry ? throw $e : $canceled;
+                }
             case PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD:
                 // The customer has to hear that their attempt failed before the stored method is tried again. A
                 // webhook may have recorded the failure before they are back.
                 $reported = $seen === $intent->status && ! isset($context->httpRequest()->getQueryParams()['payment_intent']);
 
                 return $retry || ($reported && null !== $context->storedPaymentMethod()?->getReference())
-                    ? $this->start($command, $context)
+                    ? $this->start($command, $context, $intent)
                     : $intent;
             case PaymentIntent::STATUS_CANCELED:
-                return $retry ? $this->start($command, $context) : $intent;
+                return $retry ? $this->start($command, $context, $intent) : $intent;
             default:
                 return $intent;
         }
@@ -100,15 +119,23 @@ final class StripeDirectCharge
     /**
      * @throws ApiErrorException
      */
-    private function start(CaptureCommand|AuthorizeCommand $command, Context $context): PaymentIntent
+    private function start(CaptureCommand|AuthorizeCommand $command, Context $context, ?PaymentIntent $replaces = null): PaymentIntent
     {
-        $method = $this->method($command, $context);
+        $key = $context->idempotencyKey();
+
+        if (null !== $key && $replaces instanceof PaymentIntent) {
+            // Under the same key Stripe would answer with the attempt this one replaces.
+            $key = hash('sha256', $replaces->id . ' ' . $key);
+        }
+
+        $method = $this->method($command, $context, $key, $replaces);
         unset($context->state()[StripeState::INTENT]);
 
         return $this->payments->charge(
             $context,
             $command instanceof CaptureCommand ? StripePayments::CAPTURE : StripePayments::AUTHORIZE,
             $method,
+            $key,
         );
     }
 
@@ -117,7 +144,7 @@ final class StripeDirectCharge
      *
      * @throws ApiErrorException
      */
-    private function method(CaptureCommand|AuthorizeCommand $command, Context $context): ?string
+    private function method(CaptureCommand|AuthorizeCommand $command, Context $context, ?string $idempotencyKey, ?PaymentIntent $replaces): ?string
     {
         if (null !== $command->paymentMethod) {
             return $command->paymentMethod instanceof TokenizedMethod
@@ -132,7 +159,14 @@ final class StripeDirectCharge
         $card = self::card($context);
 
         if ($card instanceof CreditCardInterface) {
-            return $this->tokenize($card, $context->idempotencyKey());
+            return $this->tokenize($card, $idempotencyKey);
+        }
+
+        // A customer who comes back after the amount changed brings no method with them.
+        $previous = $replaces->payment_method ?? null;
+
+        if (null !== $previous) {
+            return $previous instanceof PaymentMethod ? $previous->id : $previous;
         }
 
         throw new LogicException('There is no payment method to charge. Pass one to the command as its paymentMethod, or link the payment to a stored payment method.');
@@ -149,6 +183,20 @@ final class StripeDirectCharge
         $card = null === $context->storedPaymentMethod()?->getReference() ? self::card($context) : null;
 
         return $card instanceof CreditCardInterface && substr((string) $card->getNumber(), -4) !== ($current->card->last4 ?? null);
+    }
+
+    /**
+     * Whether the payment is for something else than when the customer was asked to pay all of it. A charge for a
+     * part stays what the customer agreed to.
+     */
+    private static function hasChanged(Context $context): bool
+    {
+        $payment = $context->payment();
+        $started = $context->state()[StripeState::INTENT];
+
+        return $payment instanceof PaymentInterface && ($started['total'] ?? null) === $started['amount'] && (
+            (int) $payment->getTotalAmount() !== $started['total'] || strtolower((string) $payment->getCurrencyCode()) !== $started['currency']
+        );
     }
 
     private static function card(Context $context): ?CreditCardInterface

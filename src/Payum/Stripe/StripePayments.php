@@ -70,10 +70,11 @@ final class StripePayments
      * authenticate when they are present, and comes back to the token's URL.
      *
      * @param self::CAPTURE|self::AUTHORIZE $captureMethod
+     * @param string|null $idempotencyKey in place of the command's, for an attempt that replaces another
      *
      * @throws ApiErrorException
      */
-    public function charge(Context $context, string $captureMethod, ?string $paymentMethod = null): PaymentIntent
+    public function charge(Context $context, string $captureMethod, ?string $paymentMethod = null, ?string $idempotencyKey = null): PaymentIntent
     {
         $params = $this->params($context, $captureMethod) + [
             'payment_method' => $paymentMethod ?? $context->storedPaymentMethod()?->getReference(),
@@ -104,7 +105,7 @@ final class StripePayments
             ];
         }
 
-        $intent = $this->api->createIntent($params, $context->idempotencyKey());
+        $intent = $this->api->createIntent($params, $idempotencyKey ?? $context->idempotencyKey());
         self::write($context, $intent);
 
         return $intent;

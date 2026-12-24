@@ -59,7 +59,7 @@ final class RefundHandler implements RefundHandlerInterface
         }
 
         if (null !== $intentId) {
-            StripeState::writeIntent($state, $this->api->retrieveIntent($intentId));
+            StripeState::writeIntent($state, $this->api->retrieveIntent($intentId), $context->payment()?->getTotalAmount());
             $partial = PaymentStatus::PartiallyRefunded === StripeState::status($state);
         } else {
             $charge = $this->api->retrieveCharge((string) $chargeId);
