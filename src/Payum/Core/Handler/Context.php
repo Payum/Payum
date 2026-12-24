@@ -17,6 +17,7 @@ use Payum\Core\Command\CreateSubscriptionCommand;
 use Payum\Core\Command\DeletePaymentMethodCommand;
 use Payum\Core\Command\HasAmount;
 use Payum\Core\Command\Initiator;
+use Payum\Core\Command\PaymentMethod;
 use Payum\Core\Command\PayoutCommand;
 use Payum\Core\Command\RefundCommand;
 use Payum\Core\Command\SavePaymentMethodCommand;
@@ -323,7 +324,8 @@ final class Context
 
     /**
      * How a charge on a stored payment method is classified for the card networks. Null when there is no
-     * stored method, or the command neither charges nor saves one.
+     * stored method, or the command neither charges nor saves one, which includes a command that brings
+     * another method to charge.
      */
     public function storedCredential(): ?StoredCredential
     {
@@ -342,6 +344,14 @@ final class Context
 
         if (! ($command instanceof CaptureCommand || $command instanceof AuthorizeCommand)) {
             return null;
+        }
+
+        if ($command->paymentMethod instanceof PaymentMethod) {
+            if (null !== $method->getReference()) {
+                return null;
+            }
+
+            $initiator = Initiator::Customer;
         }
 
         $subject = $this->subject();

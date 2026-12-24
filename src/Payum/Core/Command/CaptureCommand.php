@@ -50,6 +50,8 @@ final class CaptureCommand implements CommandInterface, HasAmount
      *                               capture, which requires Capability::PartialCapture. An int is read as
      *                               minor units of the payment's currency
      * @param string|null $idempotencyKey passed to PSPs that accept one, so a retry cannot double-charge
+     * @param PaymentMethod|null $paymentMethod what to charge, when the caller already has it. It goes before
+     *                                          the payment's stored method
      */
     public function __construct(
         private readonly ?TokenInterface $token = null,
@@ -58,6 +60,7 @@ final class CaptureCommand implements CommandInterface, HasAmount
         public readonly ?string $idempotencyKey = null,
         public readonly ?Initiator $initiator = null,
         public readonly ?ChargeReason $reason = null,
+        public readonly ?PaymentMethod $paymentMethod = null,
     ) {
         if (! $this->token instanceof TokenInterface && ! $this->payment instanceof PaymentInterface) {
             throw new LogicException(sprintf(
@@ -75,14 +78,14 @@ final class CaptureCommand implements CommandInterface, HasAmount
         return Capability::Capture;
     }
 
-    public static function forPayment(PaymentInterface $payment, int|Money|null $amount = null, ?string $idempotencyKey = null, ?Initiator $initiator = null, ?ChargeReason $reason = null): self
+    public static function forPayment(PaymentInterface $payment, int|Money|null $amount = null, ?string $idempotencyKey = null, ?Initiator $initiator = null, ?ChargeReason $reason = null, ?PaymentMethod $paymentMethod = null): self
     {
-        return new self(payment: $payment, amount: $amount, idempotencyKey: $idempotencyKey, initiator: $initiator, reason: $reason);
+        return new self(payment: $payment, amount: $amount, idempotencyKey: $idempotencyKey, initiator: $initiator, reason: $reason, paymentMethod: $paymentMethod);
     }
 
-    public static function forToken(TokenInterface $token, int|Money|null $amount = null, ?string $idempotencyKey = null, ?Initiator $initiator = null, ?ChargeReason $reason = null): self
+    public static function forToken(TokenInterface $token, int|Money|null $amount = null, ?string $idempotencyKey = null, ?Initiator $initiator = null, ?ChargeReason $reason = null, ?PaymentMethod $paymentMethod = null): self
     {
-        return new self(token: $token, amount: $amount, idempotencyKey: $idempotencyKey, initiator: $initiator, reason: $reason);
+        return new self(token: $token, amount: $amount, idempotencyKey: $idempotencyKey, initiator: $initiator, reason: $reason, paymentMethod: $paymentMethod);
     }
 
     public function money(?Currency $currency = null): ?Money

@@ -374,6 +374,44 @@ declares `Capability::PartialCapture`. Payum does not check this for you, so
 [check the gateway's capabilities](#check-what-a-gateway-supports) first. The gateway reports
 `PartiallyCaptured` when the provider took less than the total.
 
+### Charge a payment method you already have
+
+When the customer's browser hands the card straight to the provider, as Stripe.js does, your server
+receives a reference to it, such as `pm_1Nx…`. Pass it on the command:
+
+```php
+<?php
+// pay.php
+
+use GuzzleHttp\Psr7\ServerRequest;
+use Payum\Core\Command\CaptureCommand;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
+
+require __DIR__.'/config.php';
+
+$request = ServerRequest::fromGlobals();
+$token = $payum->getHttpRequestVerifier()->verify($request);
+$reference = $request->getParsedBody()['payment_method'] ?? null;
+
+$result = $payum->getGateway($token->getGatewayName())->execute(CaptureCommand::forToken(
+    $token,
+    paymentMethod: $reference ? new TokenizedMethod($reference) : null,
+));
+
+respond($payum, $result, $token);
+```
+
+`AuthorizeCommand` takes the same argument. A few things to know:
+
+- The method on the command goes before a stored method linked to the payment. When that stored method
+  has no reference yet, the gateway saves the one you passed.
+- Pass it once, in the request that received it. When the customer comes back from their bank the same
+  URL runs without it, and the gateway carries on with the payment it started.
+- Do not queue a command that carries one. The reference is left out when the command is serialized, and
+  masked when it is dumped, so it does not end up in a log or a message queue.
+- The gateway's documentation says whether it takes a reference and what it looks like. A gateway still
+  written for Payum 1.x cannot, and `LegacyGatewayAdapter` throws rather than charge something else.
+
 ## Show the outcome
 
 The done script is where the customer lands at the end, whether the payment went through or not. It
@@ -578,7 +616,7 @@ retry of the same operation, and a provider that supports keys runs it only once
 operation, such as your refund's id, not a random one per attempt.
 
 Every named constructor of `CaptureCommand`, `AuthorizeCommand`, `RefundCommand`, `CancelCommand` and
-`PayoutCommand` takes the key as its last argument:
+`PayoutCommand` takes the key as `idempotencyKey`:
 
 ```php
 <?php
