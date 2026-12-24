@@ -1,12 +1,107 @@
 # Subscription billing
 
-In this chapter we show how to create subscription plan and use it in future to charge a customer.
+Stripe can charge a customer on a schedule and retry a card that fails. Payum runs subscriptions the same way
+for every gateway. Read [Charge a customer on a schedule](../subscriptions.md) first: it sets up the
+storages and shows the scripts. This page shows what is specific to Stripe, with the [Stripe.js](js.md)
+gateway registered as `stripe_js`.
+
+## Create a subscription
+
+```php
+<?php
+// prepare-subscription.php
+
+use Payum\Core\Model\BillingInterval;
+use Payum\Core\Model\Customer;
+use Payum\Core\Model\StoredPaymentMethod;
+use Payum\Core\Model\Subscription;
+use Payum\Core\Model\SubscriptionSchedule;
+use Payum\Core\Security\TokenPurpose;
+
+require __DIR__.'/config.php';
+
+$customer = $payum->getStorage(Customer::class)->find('customer-42');
+
+$method = new StoredPaymentMethod();
+$method->setGatewayName('stripe_js');
+$method->setCustomer($customer);
+$payum->getStorage(StoredPaymentMethod::class)->update($method);
+
+$subscription = new Subscription();
+$subscription->setGatewayName('stripe_js');
+$subscription->setSchedule(SubscriptionSchedule::Gateway);
+$subscription->setCustomer($customer);
+$subscription->setStoredPaymentMethod($method);
+$subscription->setTotalAmount(1000);
+$subscription->setCurrencyCode('EUR');
+$subscription->setInterval(BillingInterval::fromString('1 month'));
+$subscription->setDescription('Pro plan');
+$payum->getStorage(Subscription::class)->update($subscription);
+
+$token = $payum->getTokenIssuer()->create(TokenPurpose::CreateSubscription, 'stripe_js', $subscription, 'subscribed.php');
+
+header('Location: '.$token->getTargetUrl());
+```
+
+`subscribe.php` shows the Payment Element, and the customer pays the first period there. Stripe charges the
+same payment method for each period after that.
 
 {% hint style="info" %}
-This page describes the 1.x way. Payum 2.x runs subscriptions the same way for every gateway, with a
-`Subscription` model and the `CreateSubscriptionCommand`, `CancelSubscriptionCommand` and
-`SyncSubscriptionCommand`. See [Charge a customer on a schedule](../subscriptions.md).
+Always link a `StoredPaymentMethod`, as above. Payum records the customer's id at Stripe together with the
+method. Without it, the customer's next subscription creates a second customer at Stripe.
 {% endhint %}
+
+Some choices you have:
+
+* **Use a price from the Stripe Dashboard.** Call `$subscription->setPlanReference('price_...')`, and leave
+  out the amount and the interval. Without it, Payum creates a price and a product for each subscription,
+  named after its description. Prefer a price of your own when many customers take the same plan.
+* **Start with a free trial.** Call `$subscription->setStartAt(new DateTimeImmutable('+14 days'))`. The
+  customer saves a payment method on the page and pays nothing until then. When they leave without saving
+  one, Stripe cancels the subscription at the end of the trial.
+* **Charge a method the customer saved before.** Link that `StoredPaymentMethod`. You can then also create
+  the subscription without the customer:
+
+```php
+<?php
+
+use Payum\Core\Command\CreateSubscriptionCommand;
+use Payum\Core\Model\Subscription;
+
+$result = $payum->getGateway('stripe_js')->execute(CreateSubscriptionCommand::forSubscription($subscription));
+
+$payum->getStorage(Subscription::class)->update($subscription);
+```
+
+Payum cannot make a Stripe subscription end after a number of charges. A subscription with `setCycles()` is
+refused with `FailureReason::Configuration`. Cancel it yourself when it has run long enough.
+
+A customer has 23 hours to pay the first period. After that Stripe gives up on the subscription, and the
+customer starts a new one when they open the link again.
+
+## Receive the renewals
+
+Stripe reports every charge by webhook. Set the webhook up as [Stripe.js](js.md#receive-webhooks) shows, and
+add these events:
+
+* `invoice.paid` and `invoice.payment_failed`
+* `customer.subscription.updated` and `customer.subscription.deleted`
+* `setup_intent.succeeded`, for trials
+
+Payum records each charge as a payment linked to the subscription.
+[Know about each charge](../subscriptions.md#know-about-each-charge) shows how to react to them. The payment
+holds the id of Stripe's invoice. To refund one of these payments, use the Stripe Dashboard: Payum cannot
+refund it.
+
+## Cancel or refresh a subscription
+
+[Cancel the subscription](../subscriptions.md#cancel-the-subscription) and
+[Read the state from the PSP](../subscriptions.md#read-the-state-from-the-psp) work as described there. The
+gateway can also cancel at the end of the period the customer paid for.
+
+## The 1.x gateway
+
+This section is for applications that still use a deprecated Stripe factory.
 
 ### Create a plan
 
@@ -71,10 +166,6 @@ $payment->setDetails(new \ArrayObject([
     ],
 ]));
 ```
-
-### Links
-
-* [https://stripe.com/docs/subscriptions/tutorial](https://stripe.com/docs/subscriptions/tutorial)
 
 ***
 
