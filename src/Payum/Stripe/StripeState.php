@@ -15,6 +15,7 @@ use function is_array;
 use function is_string;
 use function max;
 use function str_starts_with;
+use function strcasecmp;
 
 /**
  * Reads and writes what the gateways keep in a payment's details.
@@ -32,14 +33,16 @@ final class StripeState
      * @param ArrayAccess<string, mixed> $state
      * @param int|null $total what the whole payment comes to now. It is recorded when the intent starts and when
      *                        it is paid, and a change after that says nothing about what was paid
+     * @param string|null $currency the currency of that total
      */
-    public static function writeIntent(ArrayAccess $state, PaymentIntent $intent, ?int $total = null): void
+    public static function writeIntent(ArrayAccess $state, PaymentIntent $intent, ?int $total = null, ?string $currency = null): void
     {
         $previous = $intent->id === self::intentId($state) ? $state[self::INTENT] : [];
         $firstSuccess = PaymentIntent::STATUS_SUCCEEDED === $intent->status && PaymentIntent::STATUS_SUCCEEDED !== ($previous['status'] ?? null);
 
         if ([] !== $previous && (null === $total || ! $firstSuccess)) {
             $total = $previous['total'] ?? null;
+            $currency = $previous['total_currency'] ?? null;
         }
 
         $charge = $intent->latest_charge ?? null;
@@ -49,6 +52,7 @@ final class StripeState
             'status' => $intent->status,
             'amount' => $intent->amount,
             'total' => $total,
+            'total_currency' => $currency,
             'amount_received' => $intent->amount_received ?? 0,
             'currency' => $intent->currency,
             'charge' => $charge instanceof Charge ? $charge->id : $charge,
@@ -147,6 +151,7 @@ final class StripeState
                 (bool) ($intent['disputed'] ?? false) && ! in_array($intent['dispute_status'] ?? null, [Dispute::STATUS_WON, Dispute::STATUS_WARNING_CLOSED], true) => PaymentStatus::Disputed,
                 $intent['amount_refunded'] > 0 && $intent['amount_refunded'] >= $intent['amount_received'] => PaymentStatus::Refunded,
                 $intent['amount_refunded'] > 0 => PaymentStatus::PartiallyRefunded,
+                0 !== strcasecmp($intent['total_currency'] ?? $intent['currency'], $intent['currency']),
                 $intent['amount_received'] < max($intent['amount'], $intent['total'] ?? 0) => PaymentStatus::PartiallyCaptured,
                 default => PaymentStatus::Captured,
             },

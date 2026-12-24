@@ -135,8 +135,8 @@ You have nothing to add. When the bank wants the customer to confirm, `respond()
 come back to `capture.php`, which runs again without a reference and reads the outcome from Stripe.
 
 If you change the payment's amount or currency while the customer is with their bank, they are asked to
-confirm the new amount when they come back. A customer who had already paid the old amount leaves the
-payment `PartiallyCaptured`.
+confirm the new amount when they come back. A customer who had already paid the old one leaves the payment
+`PartiallyCaptured`, so you can ask for the rest or refund it.
 
 The bank needs a page to send the customer back to. A payment you capture without a token, with
 `CaptureCommand::forPayment()`, is declined with `FailureReason::AuthenticationRequired` when the bank asks

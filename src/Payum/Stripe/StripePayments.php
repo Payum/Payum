@@ -213,7 +213,7 @@ final class StripePayments
 
     private static function write(Context $context, PaymentIntent $intent): void
     {
-        StripeState::writeIntent($context->state(), $intent, $context->payment()?->getTotalAmount());
+        StripeState::writeIntent($context->state(), $intent, $context->payment()?->getTotalAmount(), $context->payment()?->getCurrencyCode());
     }
 
     private static function failure(PaymentIntent $intent): Failure

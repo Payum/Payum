@@ -79,7 +79,7 @@ final class NotifyHandler implements NotifyHandlerInterface
             return NotifyResult::ignored();
         }
 
-        StripeState::writeIntent($state, $intent, $context->payment()->getTotalAmount());
+        StripeState::writeIntent($state, $intent, $context->payment()->getTotalAmount(), $context->payment()->getCurrencyCode());
 
         if (str_starts_with((string) $event->type, 'charge.dispute.')) {
             StripeState::writeDispute($state, $event->payload['data']['object']['status']);

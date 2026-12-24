@@ -26,7 +26,7 @@ use function hash;
 use function is_array;
 use function random_bytes;
 use function sprintf;
-use function strtolower;
+use function strcasecmp;
 use function substr;
 
 /**
@@ -232,7 +232,7 @@ final class StripeDirectCharge
         $started = $context->state()[StripeState::INTENT];
 
         return $payment instanceof PaymentInterface && ($started['total'] ?? null) === $started['amount'] && (
-            (int) $payment->getTotalAmount() !== $started['total'] || strtolower((string) $payment->getCurrencyCode()) !== $started['currency']
+            (int) $payment->getTotalAmount() !== $started['total'] || 0 !== strcasecmp((string) $payment->getCurrencyCode(), $started['currency'])
         );
     }
 

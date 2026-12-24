@@ -160,6 +160,23 @@ final class StripeDirectGatewayTest extends TestCase
      *
      * @param callable(self, Payment, TokenInterface): void $see
      */
+    public function testShouldNotCallAPaymentPaidInAnotherCurrency(callable $see): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $payment->setCurrencyCode('USD');
+        $this->storage()->update($payment);
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+
+        $see($this, $payment, $token);
+
+        $this->assertSame(PaymentStatus::PartiallyCaptured, $this->reload($payment)->getStatus());
+    }
+
+    /**
+     * @dataProvider provideWhoSeesThePaymentFirst
+     *
+     * @param callable(self, Payment, TokenInterface): void $see
+     */
     public function testShouldMeasureAnOldChallengeAgainstTheRaisedTotal(callable $see): void
     {
         [$payment, $token] = $this->challengedPayment();
@@ -412,6 +429,20 @@ final class StripeDirectGatewayTest extends TestCase
         $this->assertSame('get', $this->stripe->sent[array_key_last($this->stripe->sent)]['method']);
     }
 
+    public function testShouldReadAStateWithoutTheCurrencyOfTheTotal(): void
+    {
+        $this->assertSame(PaymentStatus::Captured, StripeState::status(new ArrayObject([
+            StripeState::INTENT => [
+                'id' => 'pi_1',
+                'status' => 'succeeded',
+                'amount' => 1234,
+                'amount_received' => 1234,
+                'amount_refunded' => 0,
+                'currency' => 'eur',
+            ],
+        ])));
+    }
+
     public function testShouldCarryNothingOverToAnotherIntent(): void
     {
         $state = new ArrayObject();
@@ -454,6 +485,7 @@ final class StripeDirectGatewayTest extends TestCase
         $payment = $this->payment();
         $this->gateway()->execute(CaptureCommand::forPayment($payment, paymentMethod: new TokenizedMethod('pm_1')));
         $payment->setTotalAmount(5000);
+        $payment->setCurrencyCode('USD');
 
         $this->assertSame(PaymentStatus::Captured, $this->gateway()->execute(SyncCommand::forPayment($payment))->status);
     }

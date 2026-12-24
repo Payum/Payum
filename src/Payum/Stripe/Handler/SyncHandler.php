@@ -25,7 +25,7 @@ final class SyncHandler implements SyncHandlerInterface
         $chargeId = StripeState::legacyChargeId($state);
 
         if (null !== $intentId) {
-            StripeState::writeIntent($state, $this->api->retrieveIntent($intentId), $context->payment()?->getTotalAmount());
+            StripeState::writeIntent($state, $this->api->retrieveIntent($intentId), $context->payment()?->getTotalAmount(), $context->payment()?->getCurrencyCode());
         } elseif (null !== $chargeId) {
             $state->replace($this->api->retrieveCharge($chargeId)->toArray());
         }
