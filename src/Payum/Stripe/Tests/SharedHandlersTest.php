@@ -372,6 +372,83 @@ final class SharedHandlersTest extends TestCase
         $this->assertArrayNotHasKey('setup_future_usage', $this->stripe->sent[0]['params']);
     }
 
+    /**
+     * @dataProvider provideHowThePaymentIsLearnedOf
+     */
+    public function testShouldSaveTheMethodOfAPaymentTheCustomerHasNotComeBackFrom(string $how): void
+    {
+        $this->stripe->willAnswer($intent = FakeStripe::intent('succeeded', [
+            'setup_future_usage' => 'off_session',
+            'latest_charge' => FakeStripe::charge([
+                'customer' => 'cus_1',
+            ]),
+        ]));
+
+        $payment = $this->paymentWithMethod();
+        $payment->setDetails($this->intentDetails('requires_action'));
+        $this->payum->getStorage(Payment::class)->update($payment);
+
+        $result = 'webhook' === $how
+            ? $this->notify($payment, 'payment_intent.succeeded', $intent)
+            : $this->gateway()->execute(SyncCommand::forPayment($payment));
+
+        $this->assertSame(PaymentStatus::Captured, $result->status);
+        $this->assertSame('pm_1', $result->storedPaymentMethod()?->reference);
+        $this->assertSame('cus_1', $result->storedPaymentMethod()->gatewayCustomerId);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideHowThePaymentIsLearnedOf(): iterable
+    {
+        yield 'webhook' => ['webhook'];
+        yield 'sync' => ['sync'];
+    }
+
+    public function testShouldNotSaveAMethodStripeDidNotKeep(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+
+        $payment = $this->paymentWithMethod();
+        $payment->setDetails($this->intentDetails('requires_action'));
+
+        $this->assertNull($this->gateway()->execute(SyncCommand::forPayment($payment))->storedPaymentMethod());
+    }
+
+    public function testShouldSaveTheDebitMethodMadeFromAOneTimeMethod(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'payment_method' => 'pm_ideal',
+                'payment_method_details' => [
+                    'type' => 'ideal',
+                    'ideal' => [
+                        'generated_sepa_debit' => 'pm_sepa',
+                    ],
+                ],
+            ]),
+        ]));
+
+        $payment = $this->paymentWithMethod(customerId: 'cus_1');
+        $this->gateway()->execute(CaptureCommand::forPayment($payment, initiator: Initiator::Customer));
+
+        $this->assertSame('pm_sepa', $payment->getStoredPaymentMethod()?->getReference());
+    }
+
+    public function testShouldNotReportARefundedPaymentAsCaptured(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'amount_refunded' => 1234,
+            ]),
+        ]));
+
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($this->paymentWithMethod('pm_1', 'cus_1')));
+
+        $this->assertSame(PaymentStatus::Refunded, $result->status);
+    }
+
     public function testShouldLetADeclinedPaymentBeTriedAgain(): void
     {
         $this->stripe->willDecline('authentication_required', 'authentication_required');

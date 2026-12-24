@@ -9,12 +9,14 @@ use Payum\Core\Handler\Context;
 use Payum\Core\Handler\SyncHandlerInterface;
 use Payum\Core\Result\SyncResult;
 use Payum\Stripe\StripeApi;
+use Payum\Stripe\StripePayments;
 use Payum\Stripe\StripeState;
 
 final class SyncHandler implements SyncHandlerInterface
 {
     public function __construct(
         private readonly StripeApi $api,
+        private readonly StripePayments $payments,
     ) {
     }
 
@@ -25,11 +27,16 @@ final class SyncHandler implements SyncHandlerInterface
         $chargeId = StripeState::legacyChargeId($state);
 
         if (null !== $intentId) {
-            StripeState::writeIntent($state, $this->api->retrieveIntent($intentId));
-        } elseif (null !== $chargeId) {
+            $intent = $this->api->retrieveIntent($intentId);
+            StripeState::writeIntent($state, $intent);
+
+            return $this->payments->withSavedMethod(SyncResult::synced(StripeState::status($state), $intentId), $context, $intent);
+        }
+
+        if (null !== $chargeId) {
             $state->replace($this->api->retrieveCharge($chargeId)->toArray());
         }
 
-        return SyncResult::synced(StripeState::status($state), $intentId ?? $chargeId);
+        return SyncResult::synced(StripeState::status($state), $chargeId);
     }
 }

@@ -9,12 +9,14 @@ use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Handler\StoredCredential;
 use Payum\Core\Model\PaymentMethodType;
+use Payum\Core\Model\StoredPaymentMethodInterface;
 use Payum\Core\Result\AuthorizeResult;
 use Payum\Core\Result\CaptureResult;
 use Payum\Core\Result\Failure;
 use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\NextAction\Redirect;
 use Payum\Core\Result\PaymentStatus;
+use Payum\Core\Result\Result;
 use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Stripe\Handler\NotifyHandler;
 use Stripe\Charge;
@@ -119,48 +121,71 @@ final class StripePayments
     public function captureResult(Context $context, PaymentIntent $intent): CaptureResult
     {
         $result = match ($intent->status) {
-            PaymentIntent::STATUS_SUCCEEDED => $intent->amount_received < $intent->amount
-                ? CaptureResult::partiallyCaptured($intent->id, $intent->amount_received)
-                : CaptureResult::captured($intent->id, $intent->amount_received),
+            PaymentIntent::STATUS_SUCCEEDED => new CaptureResult(StripeState::status($context->state()), transactionId: $intent->id, capturedAmount: $intent->amount_received),
             PaymentIntent::STATUS_CANCELED => CaptureResult::canceled(),
             PaymentIntent::STATUS_REQUIRES_ACTION => CaptureResult::pending(self::redirect($intent)),
             PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD => CaptureResult::failed(self::failure($intent)),
             default => CaptureResult::pending(),
         };
 
-        $method = $this->storedPaymentMethod($context, $intent);
-
-        return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
+        return true === $context->storedCredential()?->isFirst ? self::withMethod($result, $intent) : $result;
     }
 
     public function authorizeResult(Context $context, PaymentIntent $intent): AuthorizeResult
     {
         $result = match ($intent->status) {
             PaymentIntent::STATUS_REQUIRES_CAPTURE => AuthorizeResult::authorized($intent->id, $intent->amount),
+            PaymentIntent::STATUS_SUCCEEDED => new AuthorizeResult(StripeState::status($context->state()), transactionId: $intent->id),
             PaymentIntent::STATUS_CANCELED => new AuthorizeResult(PaymentStatus::Canceled, transactionId: $intent->id),
             PaymentIntent::STATUS_REQUIRES_ACTION => AuthorizeResult::pending(self::redirect($intent)),
             PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD => AuthorizeResult::failed(self::failure($intent)),
             default => AuthorizeResult::pending(),
         };
 
-        $method = $this->storedPaymentMethod($context, $intent);
-
-        return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
+        return true === $context->storedCredential()?->isFirst ? self::withMethod($result, $intent) : $result;
     }
 
-    private function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
+    /**
+     * Reports the method a first payment saved, for a webhook or a sync that learns of the payment before the
+     * customer comes back.
+     *
+     * @template T of Result
+     *
+     * @param T $result
+     *
+     * @return T
+     */
+    public function withSavedMethod(Result $result, Context $context, PaymentIntent $intent): Result
+    {
+        $method = $context->storedPaymentMethod();
+
+        return $method instanceof StoredPaymentMethodInterface && null === $method->getReference() && null !== ($intent->setup_future_usage ?? null)
+            ? self::withMethod($result, $intent)
+            : $result;
+    }
+
+    /**
+     * @template T of Result
+     *
+     * @param T $result
+     *
+     * @return T
+     */
+    private static function withMethod(Result $result, PaymentIntent $intent): Result
     {
         $charge = $intent->latest_charge ?? null;
-        $id = $charge instanceof Charge && Charge::STATUS_SUCCEEDED === $charge->status ? $charge->payment_method : null;
 
-        if (true !== $context->storedCredential()?->isFirst || null === $id) {
-            return null;
+        if (! $charge instanceof Charge || Charge::STATUS_SUCCEEDED !== $charge->status || null === ($charge->payment_method ?? null)) {
+            return $result;
         }
 
         $card = $charge->payment_method_details->card ?? null;
+        $type = $charge->payment_method_details->type ?? '';
+        // iDEAL, Bancontact and Sofort can be used once. Stripe makes a SEPA debit method from them to charge later.
+        $debit = $charge->payment_method_details->{$type}->generated_sepa_debit ?? null;
 
-        return StoredPaymentMethodDetails::active(
-            $id,
+        return $result->withStoredPaymentMethod(StoredPaymentMethodDetails::active(
+            $debit->id ?? $debit ?? $charge->payment_method,
             type: null === $card ? PaymentMethodType::Other : PaymentMethodType::Card,
             brand: $card->brand ?? null,
             last4: $card->last4 ?? null,
@@ -168,7 +193,7 @@ final class StripePayments
             expiryYear: $card->exp_year ?? null,
             networkTransactionId: $card->network_transaction_id ?? null,
             gatewayCustomerId: $charge->customer ?? null,
-        );
+        ));
     }
 
     private static function redirect(PaymentIntent $intent): ?Redirect
