@@ -8,7 +8,7 @@ use Payum\Core\Command\Initiator;
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Handler\StoredCredential;
-use Payum\Core\Model\PaymentMethodType;
+use Payum\Core\Model\StoredPaymentMethodInterface;
 use Payum\Core\Result\AuthorizeResult;
 use Payum\Core\Result\CaptureResult;
 use Payum\Core\Result\Failure;
@@ -20,6 +20,7 @@ use Payum\Stripe\Handler\NotifyHandler;
 use Stripe\Charge;
 use Stripe\Exception\ApiErrorException;
 use Stripe\PaymentIntent;
+use Stripe\PaymentMethod;
 use function array_filter;
 use function strtolower;
 
@@ -151,20 +152,30 @@ final class StripePayments
         return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
     }
 
-    private function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
+    /**
+     * What Stripe saved while taking the payment, for a payment linked to a method that has no reference yet.
+     */
+    public function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
     {
+        $method = $context->storedPaymentMethod();
         $charge = $intent->latest_charge ?? null;
-        $id = $charge instanceof Charge && Charge::STATUS_SUCCEEDED === $charge->status ? $charge->payment_method : null;
 
-        if (true !== $context->storedCredential()?->isFirst || null === $id) {
+        if (! $method instanceof StoredPaymentMethodInterface || null !== $method->getReference() || ! $charge instanceof Charge || Charge::STATUS_SUCCEEDED !== $charge->status || null === $charge->payment_method) {
             return null;
         }
 
-        $card = $charge->payment_method_details->card ?? null;
+        $details = $charge->payment_method_details ?? null;
+        $mandate = StripePaymentMethod::generatedMandate($details, $charge->customer ?? null);
+
+        if ($mandate instanceof StoredPaymentMethodDetails) {
+            return $mandate;
+        }
+
+        $card = $details->card ?? null;
 
         return StoredPaymentMethodDetails::active(
-            $id,
-            type: null === $card ? PaymentMethodType::Other : PaymentMethodType::Card,
+            $charge->payment_method,
+            type: StripePaymentMethod::type(null === $card ? ($details->type ?? null) : PaymentMethod::TYPE_CARD),
             brand: $card->brand ?? null,
             last4: $card->last4 ?? null,
             expiryMonth: $card->exp_month ?? null,

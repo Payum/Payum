@@ -17,6 +17,7 @@ use Payum\Core\Gateway;
 use Payum\Core\Handler\Context;
 use Payum\Core\Model\Customer;
 use Payum\Core\Model\Payment;
+use Payum\Core\Model\PaymentMethodType;
 use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Payum;
 use Payum\Core\PayumBuilder;
@@ -360,6 +361,33 @@ final class SharedHandlersTest extends TestCase
         $this->assertSame('cus_1', $payment->getCustomer()?->getGatewayCustomerId('stripe'));
         $this->assertSame('off_session', $this->stripe->sent[1]['params']['setup_future_usage']);
         $this->assertSame('cus_1', $this->stripe->sent[1]['params']['customer']);
+    }
+
+    public function testShouldSaveTheMethodOfAPaymentTheCustomerNeverCameBackFrom(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'customer' => 'cus_1',
+                'payment_method' => 'pm_ideal',
+                'payment_method_details' => [
+                    'type' => 'ideal',
+                    'ideal' => [
+                        'generated_sepa_debit' => 'pm_sepa',
+                        'iban_last4' => '3000',
+                    ],
+                ],
+            ]),
+        ]));
+
+        $payment = $this->paymentWithMethod();
+        $payment->setDetails($this->intentDetails('processing'));
+        $this->payum->getStorage(Payment::class)->update($payment);
+        $this->notify($payment, 'payment_intent.succeeded', FakeStripe::intent('succeeded'));
+
+        $method = $this->reload($payment)->getStoredPaymentMethod();
+        $this->assertSame('pm_sepa', $method?->getReference());
+        $this->assertSame('3000', $method->getLast4());
+        $this->assertSame(PaymentMethodType::BankDebit, $method->getType());
     }
 
     public function testShouldChargeAStoredMethodWithoutTheCustomer(): void

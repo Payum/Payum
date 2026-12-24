@@ -10,8 +10,10 @@ use Payum\Core\Handler\Context;
 use Payum\Core\Handler\NotifyHandlerInterface;
 use Payum\Core\Handler\WebhookEvent;
 use Payum\Core\Result\NotifyResult;
+use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Stripe\StripeApi;
 use Payum\Stripe\StripeFailure;
+use Payum\Stripe\StripePayments;
 use Payum\Stripe\StripeState;
 use Psr\Http\Message\ServerRequestInterface;
 use Stripe\Exception\SignatureVerificationException;
@@ -28,6 +30,7 @@ final class NotifyHandler implements NotifyHandlerInterface
 
     public function __construct(
         private readonly StripeApi $api,
+        private readonly StripePayments $payments,
     ) {
     }
 
@@ -76,10 +79,13 @@ final class NotifyHandler implements NotifyHandlerInterface
             StripeState::writeDispute($state, $event->payload['data']['object']['status']);
         }
 
-        return NotifyResult::handled(
+        $result = NotifyResult::handled(
             StripeState::status($state),
             transactionId: $intent->id,
             failure: StripeFailure::fromIntent($intent),
         );
+        $method = $this->payments->storedPaymentMethod($context, $intent);
+
+        return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
     }
 }
