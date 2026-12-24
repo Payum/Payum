@@ -118,10 +118,10 @@ final class StripePayments
 
     public function captureResult(Context $context, PaymentIntent $intent): CaptureResult
     {
+        StripeState::writeIntent($context->state(), $intent);
+
         $result = match ($intent->status) {
-            PaymentIntent::STATUS_SUCCEEDED => $intent->amount_received < $intent->amount
-                ? CaptureResult::partiallyCaptured($intent->id, $intent->amount_received)
-                : CaptureResult::captured($intent->id, $intent->amount_received),
+            PaymentIntent::STATUS_SUCCEEDED => new CaptureResult(StripeState::status($context->state()), transactionId: $intent->id, capturedAmount: $intent->amount_received),
             PaymentIntent::STATUS_CANCELED => CaptureResult::canceled(),
             PaymentIntent::STATUS_REQUIRES_ACTION => CaptureResult::pending(self::redirect($intent)),
             PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD => CaptureResult::failed(self::failure($intent)),
@@ -135,7 +135,10 @@ final class StripePayments
 
     public function authorizeResult(Context $context, PaymentIntent $intent): AuthorizeResult
     {
+        StripeState::writeIntent($context->state(), $intent);
+
         $result = match ($intent->status) {
+            PaymentIntent::STATUS_SUCCEEDED => new AuthorizeResult(StripeState::status($context->state()), transactionId: $intent->id),
             PaymentIntent::STATUS_REQUIRES_CAPTURE => AuthorizeResult::authorized($intent->id, $intent->amount),
             PaymentIntent::STATUS_CANCELED => new AuthorizeResult(PaymentStatus::Canceled, transactionId: $intent->id),
             PaymentIntent::STATUS_REQUIRES_ACTION => AuthorizeResult::pending(self::redirect($intent)),
