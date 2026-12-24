@@ -24,6 +24,7 @@ use Stripe\PaymentIntent;
 use Stripe\PaymentMethod;
 use function array_filter;
 use function hash;
+use function implode;
 use function strtolower;
 
 /**
@@ -44,10 +45,11 @@ final class StripePayments
      * The PaymentIntent parameters that come from the payment, whichever way the customer pays.
      *
      * @param self::CAPTURE|self::AUTHORIZE $captureMethod
+     * @param PaymentIntent|null $intent the one to use again
      *
      * @return array<string, mixed>
      */
-    public function params(Context $context, string $captureMethod): array
+    public function params(Context $context, string $captureMethod, ?PaymentIntent $intent = null): array
     {
         $amount = $context->amount() ?? throw new LogicException('Stripe needs an amount and a currency to take a payment.');
         $payment = $context->payment();
@@ -60,7 +62,7 @@ final class StripePayments
             'metadata' => [
                 NotifyHandler::MERCHANT_REFERENCE => $context->merchantReference(),
             ],
-            'customer' => $context->storedCredential() instanceof StoredCredential ? $this->customer($context) : null,
+            'customer' => $context->storedCredential() instanceof StoredCredential ? $this->customer($context, $intent) : null,
             'setup_future_usage' => true === $context->storedCredential()?->isFirst ? 'off_session' : null,
         ], static fn (mixed $value): bool => null !== $value && '' !== $value);
     }
@@ -70,42 +72,66 @@ final class StripePayments
      * authenticate when they are present, and comes back to the token's URL.
      *
      * @param self::CAPTURE|self::AUTHORIZE $captureMethod
-     * @param string|null $idempotencyKey in place of the command's, for an attempt that replaces another
+     * @param PaymentIntent|null $intent one that is not paid and can be confirmed again
      *
      * @throws ApiErrorException
      */
-    public function charge(Context $context, string $captureMethod, ?string $paymentMethod = null, ?string $idempotencyKey = null): PaymentIntent
+    public function charge(Context $context, string $captureMethod, ?string $paymentMethod = null, ?PaymentIntent $intent = null): PaymentIntent
     {
-        $params = $this->params($context, $captureMethod) + [
-            'payment_method' => $paymentMethod ?? $context->storedPaymentMethod()?->getReference(),
-            'confirm' => true,
-        ];
-
+        $method = $paymentMethod ?? $context->storedPaymentMethod()?->getReference();
+        $isCard = null !== $paymentMethod || PaymentMethodType::Card === $context->storedPaymentMethod()?->getType();
         $credential = $context->storedCredential();
-
         // A method can only be saved while its owner is there.
-        if (Initiator::Merchant === $credential?->initiator && ! $credential->isFirst) {
-            $params['off_session'] = true;
-        } else {
-            $params['return_url'] = $context->token()?->getTargetUrl();
+        $isOffSession = Initiator::Merchant === $credential?->initiator && ! $credential->isFirst;
+        $returnUrl = $isOffSession ? null : $context->token()?->getTargetUrl();
+
+        $params = $this->params($context, $captureMethod, $intent) + [
+            'payment_method' => $method,
+        ] + (isset($intent->setup_future_usage) ? [
+            'setup_future_usage' => '',
+        ] : []);
+        $attempt = [$method, $params['amount'], $params['currency']];
+        // Under the key of an attempt that failed, Stripe would answer with that failure.
+        $hasFailed = isset($intent->last_payment_error);
+
+        try {
+            // An intent takes no money until it is confirmed. Its id is in the state before that, so a retry can
+            // ask Stripe what happened when the answer to the confirmation is lost.
+            $intent = $intent instanceof PaymentIntent
+                ? $this->api->updateIntent($intent->id, $params)
+                : $this->api->createIntent($params + (null === $returnUrl && ! $isCard ? [
+                    'automatic_payment_methods' => [
+                        'enabled' => true,
+                        'allow_redirects' => 'never',
+                    ],
+                ] : []), self::key($context, 'create', ...$attempt));
+
+            unset($context->state()[StripeState::INTENT]);
+            self::write($context, $intent);
+
+            $intent = $this->api->confirmIntent($intent->id, array_filter([
+                'payment_method' => $method,
+                'return_url' => $returnUrl,
+                'off_session' => $isOffSession,
+                // Without a page to come back to, the customer can neither be redirected nor authenticate.
+                'allowed_payment_method_types' => null === $returnUrl && $isCard ? ['card'] : null,
+                'error_on_requires_action' => null === $returnUrl && $isCard && ! $isOffSession,
+            ]), $hasFailed ? null : self::key($context, 'confirm', $intent->id, ...$attempt));
+        } catch (ApiErrorException $e) {
+            $declined = $e->getError()->payment_intent ?? null;
+
+            if (! $intent instanceof PaymentIntent || 'payment_intent_unexpected_state' !== $e->getStripeCode()) {
+                if ($declined instanceof PaymentIntent) {
+                    self::write($context, $declined);
+                }
+
+                throw $e;
+            }
+
+            // Another request confirmed it first.
+            $intent = $this->api->retrieveIntent($intent->id);
         }
 
-        if (! isset($params['return_url'])) {
-            unset($params['return_url']);
-            // Without a page to come back to, the customer can neither be redirected nor authenticate. Stripe
-            // refuses error_on_requires_action with automatic payment methods.
-            $params += isset($params['off_session']) || ! self::isCard($context, $paymentMethod) ? [
-                'automatic_payment_methods' => [
-                    'enabled' => true,
-                    'allow_redirects' => 'never',
-                ],
-            ] : [
-                'allowed_payment_method_types' => ['card'],
-                'error_on_requires_action' => true,
-            ];
-        }
-
-        $intent = $this->api->createIntent($params, $idempotencyKey ?? $context->idempotencyKey());
         self::write($context, $intent);
 
         return $intent;
@@ -114,7 +140,7 @@ final class StripePayments
     /**
      * The id of the payment's customer at Stripe, created there the first time.
      */
-    public function customer(Context $context): ?string
+    public function customer(Context $context, ?PaymentIntent $intent = null): ?string
     {
         $customer = $context->customer();
 
@@ -122,16 +148,14 @@ final class StripePayments
             return null;
         }
 
-        // Stripe refuses a key that comes back with other parameters, so a retry must send the same customer.
-        $key = $context->idempotencyKey();
-
         return $customer->getGatewayCustomerId((string) $context->gatewayName())
+            ?? $intent->customer
             ?? $this->api->client()->customers->create(array_filter([
                 'email' => $customer->getEmail(),
                 'name' => $customer->getName(),
-            ]), null === $key ? [] : [
-                'idempotency_key' => hash('sha256', 'customer ' . $key),
-            ])->id;
+            ]), array_filter([
+                'idempotency_key' => self::key($context, 'customer'),
+            ]))->id;
     }
 
     public function captureResult(Context $context, PaymentIntent $intent): CaptureResult
@@ -169,6 +193,16 @@ final class StripePayments
         return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
     }
 
+    /**
+     * A key for one of the calls a command makes. Stripe refuses a key that comes back with other parameters.
+     */
+    public static function key(Context $context, string | int | null ...$parts): ?string
+    {
+        $key = $context->idempotencyKey();
+
+        return null === $key ? null : hash('sha256', implode(' ', [...$parts, $key]));
+    }
+
     private function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
     {
         $charge = $intent->latest_charge ?? null;
@@ -204,11 +238,6 @@ final class StripePayments
             PaymentMethod::TYPE_CARD === ($intent->payment_method->type ?? null) => new Challenge($url),
             default => new Redirect($url),
         };
-    }
-
-    private static function isCard(Context $context, ?string $paymentMethod): bool
-    {
-        return null !== $paymentMethod || PaymentMethodType::Card === $context->storedPaymentMethod()?->getType();
     }
 
     private static function write(Context $context, PaymentIntent $intent): void

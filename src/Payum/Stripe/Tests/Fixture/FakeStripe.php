@@ -9,6 +9,7 @@ use Stripe\ApiRequestor;
 use Stripe\Exception\ApiConnectionException;
 use Stripe\HttpClient\ClientInterface;
 use Stripe\Util\Secret;
+use function array_intersect_key;
 use function array_shift;
 use function json_encode;
 use function sprintf;
@@ -47,6 +48,29 @@ final class FakeStripe implements ClientInterface
     }
 
     /**
+     * An intent that is created or updated, and still has to be confirmed.
+     *
+     * @param array<string, mixed> $overrides
+     */
+    public function willStart(array $overrides = []): self
+    {
+        return $this->willAnswer(self::intent('requires_confirmation', $overrides));
+    }
+
+    /**
+     * @param array<string, mixed> $intent what confirming comes to
+     */
+    public function willCharge(array $intent): self
+    {
+        return $this->willStart(array_intersect_key($intent, [
+            'id' => true,
+            'amount' => true,
+            'currency' => true,
+            'payment_method' => true,
+        ]))->willAnswer($intent);
+    }
+
+    /**
      * Takes the request, and loses the connection before it can answer.
      */
     public function willHangUp(): self
@@ -64,6 +88,12 @@ final class FakeStripe implements ClientInterface
                 'code' => $code,
                 'decline_code' => $declineCode,
                 'message' => 'Your card was declined.',
+                'payment_intent' => self::intent('requires_payment_method', [
+                    'last_payment_error' => [
+                        'code' => $code,
+                        'decline_code' => $declineCode,
+                    ],
+                ]),
             ],
         ], 402);
     }

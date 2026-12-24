@@ -64,21 +64,12 @@ final class NotifyHandler implements NotifyHandlerInterface
         $state = $context->state();
         $known = StripeState::intentId($state);
 
-        // The intent that takes the place of the known one has an id nobody recorded yet.
-        $isUnknown = $known !== $event->reference;
-
-        if ($isUnknown && ((null !== $known && null === StripeState::replacement($state)) || $event->merchantReference !== $context->merchantReference())) {
+        if (null === $known ? $event->merchantReference !== $context->merchantReference() : $known !== $event->reference) {
             return NotifyResult::ignored();
         }
 
         // Stripe does not deliver events in order, so the payment is read again instead of taken from the event.
         $intent = $this->api->retrieveIntent($event->reference);
-
-        if ($isUnknown && null !== $known && PaymentIntent::STATUS_CANCELED === $intent->status) {
-            // An older attempt, given up before the known one.
-            return NotifyResult::ignored();
-        }
-
         StripeState::writeIntent($state, $intent, $context->payment()->getTotalAmount(), $context->payment()->getCurrencyCode());
 
         if (str_starts_with((string) $event->type, 'charge.dispute.')) {

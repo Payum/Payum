@@ -52,6 +52,26 @@ final class StripeApi
         ], self::options($idempotencyKey));
     }
 
+    /**
+     * @param array<string, mixed> $params
+     */
+    public function updateIntent(string $id, array $params): PaymentIntent
+    {
+        return $this->client()->paymentIntents->update($id, $params + [
+            'expand' => self::EXPAND,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     */
+    public function confirmIntent(string $id, array $params, ?string $idempotencyKey = null): PaymentIntent
+    {
+        return $this->client()->paymentIntents->confirm($id, $params + [
+            'expand' => self::EXPAND,
+        ], self::options($idempotencyKey));
+    }
+
     public function retrieveIntent(string $id): PaymentIntent
     {
         return $this->client()->paymentIntents->retrieve($id, [

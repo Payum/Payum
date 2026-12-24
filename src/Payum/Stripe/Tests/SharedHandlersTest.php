@@ -365,7 +365,7 @@ final class SharedHandlersTest extends TestCase
             'id' => 'cus_1',
             'object' => 'customer',
         ]);
-        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+        $this->stripe->willCharge(FakeStripe::intent('succeeded', [
             'latest_charge' => FakeStripe::charge([
                 'customer' => 'cus_1',
                 'payment_method' => 'pm_new',
@@ -394,7 +394,7 @@ final class SharedHandlersTest extends TestCase
 
     public function testShouldChargeAStoredMethodWithoutTheCustomer(): void
     {
-        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+        $this->stripe->willCharge(FakeStripe::intent('succeeded'));
 
         $payment = $this->paymentWithMethod('pm_1', 'cus_1');
         $result = $this->gateway()->execute(CaptureCommand::forPayment($payment));
@@ -402,20 +402,20 @@ final class SharedHandlersTest extends TestCase
         $this->assertSame(PaymentStatus::Captured, $result->status);
         $this->assertSame('pm_1', $this->stripe->sent[0]['params']['payment_method']);
         $this->assertSame('cus_1', $this->stripe->sent[0]['params']['customer']);
-        $this->assertSame('true', $this->stripe->sent[0]['params']['off_session']);
+        $this->assertSame('true', $this->stripe->sent[1]['params']['off_session']);
         $this->assertArrayNotHasKey('setup_future_usage', $this->stripe->sent[0]['params']);
     }
 
     public function testShouldLetADeclinedPaymentBeTriedAgain(): void
     {
-        $this->stripe->willDecline('authentication_required', 'authentication_required');
+        $this->stripe->willStart()->willDecline('authentication_required', 'authentication_required');
 
         $payment = $this->paymentWithMethod('pm_1', 'cus_1');
         $result = $this->gateway()->execute(CaptureCommand::forPayment($payment));
 
         $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
         $this->assertNull($result->status);
-        $this->assertArrayNotHasKey(StripeState::INTENT, $payment->getDetails());
+        $this->assertSame('requires_payment_method', $payment->getDetails()[StripeState::INTENT]['status']);
     }
 
     /**
@@ -425,7 +425,7 @@ final class SharedHandlersTest extends TestCase
      */
     public function testShouldSendTheCustomerAwayToAuthenticateOrApprove(string $type, string $expected): void
     {
-        $this->stripe->willAnswer(FakeStripe::intent('requires_action', [
+        $this->stripe->willCharge(FakeStripe::intent('requires_action', [
             'payment_method' => [
                 'id' => 'pm_1',
                 'object' => 'payment_method',
@@ -444,7 +444,7 @@ final class SharedHandlersTest extends TestCase
 
         $this->assertSame(PaymentStatus::Pending, $result->status);
         $this->assertInstanceOf($expected, $result->next);
-        $this->assertSame($token->getTargetUrl(), $this->stripe->sent[0]['params']['return_url']);
+        $this->assertSame($token->getTargetUrl(), $this->stripe->sent[1]['params']['return_url']);
     }
 
     /**
@@ -458,20 +458,20 @@ final class SharedHandlersTest extends TestCase
 
     public function testShouldNotStartAnAuthenticationTheCustomerCannotFinish(): void
     {
-        $this->stripe->willDecline('payment_intent_action_required');
+        $this->stripe->willStart()->willDecline('payment_intent_action_required');
 
         $payment = $this->paymentWithMethod('pm_1', 'cus_1', PaymentMethodType::Card);
         $result = $this->gateway()->execute(CaptureCommand::forPayment($payment, initiator: Initiator::Customer));
 
         $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
-        $this->assertSame('true', $this->stripe->sent[0]['params']['error_on_requires_action']);
-        $this->assertSame(['card'], $this->stripe->sent[0]['params']['allowed_payment_method_types']);
-        $this->assertArrayNotHasKey('automatic_payment_methods', $this->stripe->sent[0]['params']);
+        $this->assertSame('true', $this->stripe->sent[1]['params']['error_on_requires_action']);
+        $this->assertSame(['card'], $this->stripe->sent[1]['params']['allowed_payment_method_types']);
+        $this->assertArrayNotHasKey('automatic_payment_methods', $this->stripe->sent[1]['params']);
     }
 
     public function testShouldReportWhatBecameOfAPaymentThatWasAlreadyRefunded(): void
     {
-        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+        $this->stripe->willCharge(FakeStripe::intent('succeeded', [
             'latest_charge' => FakeStripe::charge([
                 'amount_refunded' => 1234,
             ]),
@@ -520,7 +520,7 @@ final class SharedHandlersTest extends TestCase
             ],
         ];
         $this->stripe->willAnswer($customer)->willAnswer($outage, 500);
-        $this->stripe->willAnswer($customer)->willAnswer(FakeStripe::intent('succeeded'));
+        $this->stripe->willAnswer($customer)->willCharge(FakeStripe::intent('succeeded'));
 
         $capture = CaptureCommand::forPayment($this->paymentWithMethod(), idempotencyKey: 'key-1', initiator: Initiator::Customer);
 
@@ -538,7 +538,7 @@ final class SharedHandlersTest extends TestCase
         );
 
         $this->assertSame($keys[0], $keys[2]);
-        $this->assertSame(['Idempotency-Key: key-1'], $keys[1]);
+        $this->assertSame($keys[1], $keys[3]);
         $this->assertNotSame($keys[0], $keys[1]);
     }
 

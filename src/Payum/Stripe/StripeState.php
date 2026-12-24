@@ -59,35 +59,22 @@ final class StripeState
             'amount_refunded' => $charge instanceof Charge ? ($charge->amount_refunded ?? 0) : ($previous['amount_refunded'] ?? 0),
             'disputed' => $charge instanceof Charge ? ($charge->disputed ?? false) : ($previous['disputed'] ?? false),
             'dispute_status' => $previous['dispute_status'] ?? null,
-            // An intent that moved on since then did so for another reason than being replaced.
-            'replacement' => $intent->status === ($previous['status'] ?? null) ? ($previous['replacement'] ?? null) : null,
+            'restart' => in_array($intent->status, [PaymentIntent::STATUS_REQUIRES_ACTION, PaymentIntent::STATUS_CANCELED], true) ? ($previous['restart'] ?? null) : null,
         ];
     }
 
     /**
-     * Records that another intent is about to take the place of this one. Whether it did stays unknown when the
-     * connection is lost, so what it was started with is kept until its own id is.
+     * Records that the intent is canceled only to start again, which tells it from one the merchant canceled.
      *
      * @param ArrayAccess<string, mixed> $state
-     * @param array{key: string, method: string|null}|false $replacement false when Stripe refused it
+     * @param string|null $paymentMethod what to start again with, empty when the customer has to say, and null when
+     *                                   nothing follows
      */
-    public static function writeReplacement(ArrayAccess $state, PaymentIntent $replaced, array | false $replacement): void
+    public static function writeRestart(ArrayAccess $state, ?string $paymentMethod): void
     {
-        self::writeIntent($state, $replaced);
-
         $state[self::INTENT] = [
-            'replacement' => $replacement,
+            'restart' => $paymentMethod,
         ] + $state[self::INTENT];
-    }
-
-    /**
-     * @param ArrayAccess<string, mixed> $state
-     *
-     * @return array{key: string, method: string|null}|false|null null when nothing was to replace the intent
-     */
-    public static function replacement(ArrayAccess $state): array | false | null
-    {
-        return $state[self::INTENT]['replacement'] ?? null;
     }
 
     /**

@@ -30,6 +30,9 @@ final class CancelHandler implements CancelHandlerInterface
             throw new LogicException('There is nothing to cancel: this payment has no Stripe PaymentIntent.');
         }
 
+        // Whatever was going to follow, the merchant ends the payment here.
+        StripeState::writeRestart($state, null);
+
         try {
             $intent = $this->api->cancelIntent($intentId, $context->idempotencyKey());
         } catch (ApiErrorException $e) {
