@@ -117,4 +117,27 @@ final class FakeStripe implements ClientInterface
             'disputed' => false,
         ];
     }
+
+    /**
+     * @param array<string, mixed> $overrides
+     *
+     * @return array<string, mixed>
+     */
+    public static function session(string $status, array $overrides = []): array
+    {
+        return $overrides + [
+            'id' => 'cs_1',
+            'object' => 'checkout.session',
+            'mode' => 'payment',
+            'status' => $status,
+            'payment_status' => 'unpaid',
+            'payment_intent' => null,
+            'setup_intent' => null,
+            'amount_total' => 1234,
+            'currency' => 'eur',
+            'customer' => null,
+            'success_url' => null,
+            'url' => 'open' === $status ? 'https://checkout.stripe.com/c/pay/cs_1' : null,
+        ];
+    }
 }
