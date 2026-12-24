@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Payum\Stripe;
 
 use Payum\Core\Gateway\Capability;
+use Payum\Stripe\Handler\DeletePaymentMethodHandler;
 use Payum\Stripe\Handler\DirectAuthorizeHandler;
 use Payum\Stripe\Handler\DirectCaptureHandler;
 
@@ -25,7 +26,7 @@ final class StripeDirectGateway extends AbstractStripeGateway
 
     public function handlers(): array
     {
-        return [DirectCaptureHandler::class, DirectAuthorizeHandler::class, ...parent::handlers()];
+        return [DirectCaptureHandler::class, DirectAuthorizeHandler::class, DeletePaymentMethodHandler::class, ...parent::handlers()];
     }
 
     public function capabilities(): array

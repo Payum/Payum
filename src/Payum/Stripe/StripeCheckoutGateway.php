@@ -11,6 +11,7 @@ use Payum\Stripe\Handler\CheckoutCaptureHandler;
 use Payum\Stripe\Handler\CheckoutNotifyHandler;
 use Payum\Stripe\Handler\CheckoutSavePaymentMethodHandler;
 use Payum\Stripe\Handler\CheckoutSyncHandler;
+use Payum\Stripe\Handler\DeletePaymentMethodHandler;
 use Payum\Stripe\Handler\RefundHandler;
 
 final class StripeCheckoutGateway extends AbstractStripeGateway
@@ -34,6 +35,7 @@ final class StripeCheckoutGateway extends AbstractStripeGateway
             CheckoutSyncHandler::class,
             CheckoutNotifyHandler::class,
             CheckoutSavePaymentMethodHandler::class,
+            DeletePaymentMethodHandler::class,
             RefundHandler::class,
         ];
     }

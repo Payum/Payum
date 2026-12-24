@@ -94,6 +94,7 @@ final class StripeCheckoutGatewayTest extends TestCase
             Capability::Sync,
             Capability::Webhooks,
             Capability::SavePaymentMethod,
+            Capability::DeletePaymentMethod,
             Capability::PartialCapture,
             Capability::PartialRefund,
             Capability::MultiCurrency,
