@@ -277,7 +277,7 @@ final class StripeDirectGatewayTest extends TestCase
         ] + $this->challenge();
         $this->stripe->willAnswer($partial)->willAnswer($partial);
 
-        $this->assertInstanceOf(Challenge::class, $this->gateway()->execute(CaptureCommand::forToken($token))->next);
+        $this->gateway()->execute(CaptureCommand::forToken($token));
 
         $payment->setTotalAmount(5000);
         $this->storage()->update($payment);

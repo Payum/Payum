@@ -130,11 +130,13 @@ final class StripeDirectGatewayFactoryTest extends AbstractGatewayFactoryTest
     {
         FakeStripe::install()->willDecline('incorrect_number');
 
+        $details = new ArrayObject([
+            'amount' => 1234,
+            'currency' => 'EUR',
+        ]);
+
         try {
-            $this->capture($details = new ArrayObject([
-                'amount' => 1234,
-                'currency' => 'EUR',
-            ]));
+            $this->capture($details);
             $this->fail('There is no token to charge.');
         } catch (LogicException) {
         }
@@ -149,6 +151,9 @@ final class StripeDirectGatewayFactoryTest extends AbstractGatewayFactoryTest
         return StripeDirectGatewayFactory::class;
     }
 
+    /**
+     * @return array<string, string>
+     */
     protected function getRequiredOptions(): array
     {
         return [
