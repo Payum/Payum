@@ -106,6 +106,7 @@ final class FakeStripe implements ClientInterface
         return $overrides + [
             'id' => 'ch_1',
             'object' => 'charge',
+            'payment_method' => 'pm_1',
             'amount' => 1234,
             'amount_refunded' => 0,
             'currency' => 'eur',

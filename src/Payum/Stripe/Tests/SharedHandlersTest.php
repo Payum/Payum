@@ -7,18 +7,23 @@ namespace Payum\Stripe\Tests;
 use ArrayObject;
 use Nyholm\Psr7\ServerRequest;
 use Payum\Core\Command\CancelCommand;
+use Payum\Core\Command\CaptureCommand;
+use Payum\Core\Command\Initiator;
 use Payum\Core\Command\NotifyCommand;
 use Payum\Core\Command\RefundCommand;
 use Payum\Core\Command\SyncCommand;
 use Payum\Core\Exception\WebhookNotVerifiedException;
 use Payum\Core\Gateway;
+use Payum\Core\Model\Customer;
 use Payum\Core\Model\Payment;
+use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Payum;
 use Payum\Core\PayumBuilder;
 use Payum\Core\Request\GetHumanStatus;
 use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\PaymentStatus;
 use Payum\Core\Result\Result;
+use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
 use Payum\Stripe\Request\Api\CreatePlan;
@@ -318,6 +323,89 @@ final class SharedHandlersTest extends TestCase
         $this->gateway()->execute(new CreatePlan(new ArrayObject([
             'amount' => 2000,
         ])));
+    }
+
+    public function testShouldSaveTheMethodOfAFirstPayment(): void
+    {
+        $this->stripe->willAnswer([
+            'id' => 'cus_1',
+            'object' => 'customer',
+        ]);
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'customer' => 'cus_1',
+                'payment_method' => 'pm_new',
+                'payment_method_details' => [
+                    'type' => 'card',
+                    'card' => [
+                        'brand' => 'visa',
+                        'last4' => '4242',
+                        'exp_month' => 12,
+                        'exp_year' => 2030,
+                    ],
+                ],
+            ]),
+        ]));
+
+        $payment = $this->paymentWithMethod();
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($payment, initiator: Initiator::Customer));
+
+        $this->assertSame(PaymentStatus::Captured, $result->status);
+        $this->assertSame('pm_new', $payment->getStoredPaymentMethod()?->getReference());
+        $this->assertSame('4242', $payment->getStoredPaymentMethod()->getLast4());
+        $this->assertSame('cus_1', $payment->getCustomer()?->getGatewayCustomerId('stripe'));
+        $this->assertSame('off_session', $this->stripe->sent[1]['params']['setup_future_usage']);
+        $this->assertSame('cus_1', $this->stripe->sent[1]['params']['customer']);
+    }
+
+    public function testShouldChargeAStoredMethodWithoutTheCustomer(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded'));
+
+        $payment = $this->paymentWithMethod('pm_1', 'cus_1');
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($payment));
+
+        $this->assertSame(PaymentStatus::Captured, $result->status);
+        $this->assertSame('pm_1', $this->stripe->sent[0]['params']['payment_method']);
+        $this->assertSame('cus_1', $this->stripe->sent[0]['params']['customer']);
+        $this->assertSame('true', $this->stripe->sent[0]['params']['off_session']);
+        $this->assertArrayNotHasKey('setup_future_usage', $this->stripe->sent[0]['params']);
+    }
+
+    public function testShouldLetADeclinedPaymentBeTriedAgain(): void
+    {
+        $this->stripe->willDecline('authentication_required', 'authentication_required');
+
+        $payment = $this->paymentWithMethod('pm_1', 'cus_1');
+        $result = $this->gateway()->execute(CaptureCommand::forPayment($payment));
+
+        $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
+        $this->assertNull($result->status);
+        $this->assertArrayNotHasKey(StripeState::INTENT, $payment->getDetails());
+    }
+
+    private function paymentWithMethod(?string $reference = null, ?string $customerId = null): Payment
+    {
+        $customer = new Customer();
+        $customer->setCustomerId('42');
+
+        if (null !== $customerId) {
+            $customer->setGatewayCustomerId('stripe', $customerId);
+        }
+
+        $method = new StoredPaymentMethod();
+        $method->setCustomer($customer);
+
+        if (null !== $reference) {
+            $method->apply(StoredPaymentMethodDetails::active($reference));
+        }
+
+        $payment = $this->payment([]);
+        $payment->setCustomer($customer);
+        $payment->setStoredPaymentMethod($method);
+        $this->payum->getStorage(Payment::class)->update($payment);
+
+        return $payment;
     }
 
     private function gateway(): Gateway
