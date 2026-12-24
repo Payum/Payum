@@ -17,6 +17,7 @@ use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
 use Payum\Stripe\StripeJsConfig;
 use PHPUnit\Framework\TestCase;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\CurlClient;
 use Symfony\Component\HttpFoundation\Request;
@@ -36,11 +37,23 @@ abstract class StripeJsTestCase extends TestCase
      */
     protected Payum $payum;
 
+    /**
+     * @var list<object>
+     */
+    protected array $events = [];
+
     protected function setUp(): void
     {
         $_SERVER['HTTP_HOST'] = 'shop.example.com';
         $this->stripe = FakeStripe::install();
+        $dispatcher = $this->createMock(EventDispatcherInterface::class);
+        $dispatcher->method('dispatch')->willReturnCallback(function (object $event): object {
+            $this->events[] = $event;
+
+            return $event;
+        });
         $this->payum = (new PayumBuilder())
+            ->addGlobalService(EventDispatcherInterface::class, $dispatcher)
             ->addDefaultStorages()
             ->addStorage(Payment::class, new FilesystemStorage(sys_get_temp_dir(), Payment::class, 'number'))
             ->addStorage(StoredPaymentMethod::class, new FilesystemStorage(sys_get_temp_dir(), StoredPaymentMethod::class))

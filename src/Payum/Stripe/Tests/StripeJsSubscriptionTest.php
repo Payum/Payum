@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use Payum\Core\Command\CancelSubscriptionCommand;
 use Payum\Core\Command\CreateSubscriptionCommand;
 use Payum\Core\Command\SyncSubscriptionCommand;
+use Payum\Core\Event\SubscriptionPaymentFailed;
+use Payum\Core\Event\SubscriptionPaymentSucceeded;
 use Payum\Core\Model\BillingInterval;
 use Payum\Core\Model\IntervalUnit;
 use Payum\Core\Model\StoredPaymentMethod;
@@ -296,6 +298,7 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
     {
         $subscription = $this->activeSubscription();
         $invoice = $this->invoice('paid', 'succeeded', [
+            'id' => 'in_2',
             'billing_reason' => 'subscription_cycle',
         ]);
         $this->stripe->willAnswer($invoice)->willAnswer($this->stripeSubscription('active'));
@@ -303,7 +306,11 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
         $response = $this->webhook('invoice.paid', $this->withReference($invoice));
 
         $this->assertLessThan(300, $response->getStatusCode());
-        $this->assertSame(['get /v1/invoices/in_1', 'get /v1/subscriptions/sub_1'], $this->calls());
+        $this->assertSame(['get /v1/invoices/in_2', 'get /v1/subscriptions/sub_1'], $this->calls());
+        $event = $this->lastEvent(SubscriptionPaymentSucceeded::class);
+        $this->assertFalse($event->isFirst);
+        $this->assertSame($subscription, $event->subscription);
+        $this->assertSame(500, $event->payment->getTotalAmount());
         $this->assertSame(self::PERIOD_END, $subscription->getCurrentPeriodEnd()?->getTimestamp());
     }
 
@@ -311,12 +318,14 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
     {
         $subscription = $this->activeSubscription();
         $invoice = $this->invoice('open', 'requires_payment_method', [
+            'id' => 'in_2',
             'billing_reason' => 'subscription_cycle',
         ]);
         $this->stripe->willAnswer($invoice)->willAnswer($this->stripeSubscription('past_due'));
 
         $this->webhook('invoice.payment_failed', $this->withReference($invoice));
 
+        $this->assertFalse($this->lastEvent(SubscriptionPaymentFailed::class)->isFirst);
         $this->assertSame(SubscriptionStatus::PastDue, $subscription->getStatus());
     }
 
@@ -374,6 +383,26 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
         yield 'paused' => ['paused', SubscriptionStatus::Paused];
         yield 'canceled' => ['canceled', SubscriptionStatus::Canceled];
         yield 'new at Stripe' => ['hibernating', SubscriptionStatus::Unknown];
+    }
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $class
+     *
+     * @return T
+     */
+    private function lastEvent(string $class): object
+    {
+        $found = null;
+
+        foreach ($this->events as $event) {
+            $found = $event instanceof $class ? $event : $found;
+        }
+
+        $this->assertInstanceOf($class, $found);
+
+        return $found;
     }
 
     private function subscription(StoredPaymentMethod $method, ?string $plan = 'price_1'): Subscription
