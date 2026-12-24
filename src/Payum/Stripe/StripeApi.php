@@ -11,6 +11,7 @@ use Stripe\Exception\SignatureVerificationException;
 use Stripe\Exception\UnexpectedValueException;
 use Stripe\PaymentIntent;
 use Stripe\Refund;
+use Stripe\SetupIntent;
 use Stripe\StripeClient;
 use Stripe\Webhook;
 use function array_filter;
@@ -97,6 +98,23 @@ final class StripeApi
         ], self::options($idempotencyKey));
     }
 
+    /**
+     * @param array<string, mixed> $params
+     */
+    public function createSetup(array $params, ?string $idempotencyKey = null): SetupIntent
+    {
+        return $this->client()->setupIntents->create($params + [
+            'expand' => ['payment_method', 'latest_attempt'],
+        ], self::options($idempotencyKey));
+    }
+
+    public function retrieveSetup(string $id): SetupIntent
+    {
+        return $this->client()->setupIntents->retrieve($id, [
+            'expand' => ['payment_method', 'latest_attempt'],
+        ]);
+    }
+
     public function retrieveCharge(string $id): Charge
     {
         return $this->client()->charges->retrieve($id);
@@ -126,7 +144,7 @@ final class StripeApi
     /**
      * @return array{idempotency_key?: string}
      */
-    private static function options(?string $idempotencyKey): array
+    public static function options(?string $idempotencyKey): array
     {
         return null === $idempotencyKey ? [] : [
             'idempotency_key' => $idempotencyKey,

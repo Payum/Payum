@@ -258,6 +258,30 @@
   * implement `Payum\Core\Model\CustomerInterface` on your own customer class, such as a `User` entity.
     A getter may then return it (`getCustomer(): ?User`), but a setter must still accept
     `?CustomerInterface`.
+* [stripe] `Payum\Stripe\StripeJsGatewayFactory` is deprecated and removed in 3.0. Register a
+  `Payum\Stripe\StripeJsConfig` instead:
+
+  ```php
+  // before
+  $builder->addGateway('stripe_js', [
+      'factory' => 'stripe_js',
+      'publishable_key' => $publishableKey,
+      'secret_key' => $secretKey,
+  ]);
+
+  // after
+  $builder->registerGateway('stripe_js', new StripeJsConfig($publishableKey, $secretKey, $webhookSecret));
+  ```
+
+  * `publishable_key` becomes `publishableKey` and `secret_key` becomes `secretKey`. `webhookSecret` is new:
+    the signing secret of the webhook you add in the Stripe Dashboard.
+  * The page is a new template, `@PayumStripe/payment_element.html.twig`. An override of
+    `obtain_js_token.html.twig` is not used by the new gateway, and neither is `payum.template.obtain_token`.
+  * Payments hold a PaymentIntent under `payment_intent` in their details instead of a charge. Payments the
+    factory completed keep their status and can be refunded. Capture payments it only authorized before you
+    switch.
+  * Replace `local.save_card` and `local.customer.plan` in the details with a `StoredPaymentMethod` and a
+    `Subscription`. See `docs/stripe/store-card-and-use-later.md` and `docs/stripe/subscription-billing.md`.
 
 ## 1.5.0
 

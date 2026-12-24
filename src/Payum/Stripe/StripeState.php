@@ -10,6 +10,7 @@ use Payum\Core\Result\PaymentStatus;
 use Stripe\Charge;
 use Stripe\Dispute;
 use Stripe\PaymentIntent;
+use Stripe\SetupIntent;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -26,6 +27,20 @@ use function strcasecmp;
 final class StripeState
 {
     public const INTENT = 'payment_intent';
+
+    public const SETUP = 'setup_intent';
+
+    /**
+     * @param ArrayAccess<string, mixed> $state
+     *
+     * @return array{id: string, status: string}|null
+     */
+    public static function setup(ArrayAccess $state): ?array
+    {
+        $setup = $state[self::SETUP] ?? null;
+
+        return is_array($setup) && isset($setup['id'], $setup['status']) ? $setup : null;
+    }
 
     /**
      * Leaves out the client secret, which lets whoever holds it act on the payment.
@@ -97,6 +112,19 @@ final class StripeState
         $intent = $state[self::INTENT] ?? null;
 
         return is_array($intent) ? ($intent['id'] ?? null) : null;
+    }
+
+    /**
+     * Leaves out the client secret, as {@see self::writeIntent()} does.
+     *
+     * @param ArrayAccess<string, mixed> $state
+     */
+    public static function writeSetup(ArrayAccess $state, SetupIntent $setup): void
+    {
+        $state[self::SETUP] = [
+            'id' => $setup->id,
+            'status' => $setup->status,
+        ];
     }
 
     /**

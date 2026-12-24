@@ -14,6 +14,7 @@ use Payum\Core\Command\RefundCommand;
 use Payum\Core\Command\SyncCommand;
 use Payum\Core\Exception\WebhookNotVerifiedException;
 use Payum\Core\Gateway;
+use Payum\Core\Handler\Context;
 use Payum\Core\Model\Customer;
 use Payum\Core\Model\Payment;
 use Payum\Core\Model\PaymentMethodType;
@@ -33,9 +34,12 @@ use Payum\Core\Security\TokenPurpose;
 use Payum\Core\Storage\FilesystemStorage;
 use Payum\Stripe\Handler\NotifyHandler;
 use Payum\Stripe\Request\Api\CreatePlan;
+use Payum\Stripe\StripeApi;
+use Payum\Stripe\StripePayments;
 use Payum\Stripe\StripeState;
 use Payum\Stripe\Tests\Fixture\FakeStripe;
 use Payum\Stripe\Tests\Fixture\PlainStripeConfig;
+use Payum\Stripe\Tests\Fixture\PlainStripeGateway;
 use PHPUnit\Framework\TestCase;
 use Stripe\ApiRequestor;
 use Stripe\Exception\ApiConnectionException;
@@ -392,6 +396,33 @@ final class SharedHandlersTest extends TestCase
         $this->assertSame('cus_1', $this->stripe->sent[1]['params']['customer']);
     }
 
+    public function testShouldSaveTheMethodOfAPaymentTheCustomerNeverCameBackFrom(): void
+    {
+        $this->stripe->willAnswer(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge([
+                'customer' => 'cus_1',
+                'payment_method' => 'pm_ideal',
+                'payment_method_details' => [
+                    'type' => 'ideal',
+                    'ideal' => [
+                        'generated_sepa_debit' => 'pm_sepa',
+                        'iban_last4' => '3000',
+                    ],
+                ],
+            ]),
+        ]));
+
+        $payment = $this->paymentWithMethod();
+        $payment->setDetails($this->intentDetails('processing'));
+        $this->payum->getStorage(Payment::class)->update($payment);
+        $this->notify($payment, 'payment_intent.succeeded', FakeStripe::intent('succeeded'));
+
+        $method = $this->reload($payment)->getStoredPaymentMethod();
+        $this->assertSame('pm_sepa', $method?->getReference());
+        $this->assertSame('3000', $method->getLast4());
+        $this->assertSame(PaymentMethodType::BankDebit, $method->getType());
+    }
+
     public function testShouldChargeAStoredMethodWithoutTheCustomer(): void
     {
         $this->stripe->willCharge(FakeStripe::intent('succeeded'));
@@ -540,6 +571,49 @@ final class SharedHandlersTest extends TestCase
         $this->assertSame($keys[0], $keys[2]);
         $this->assertSame($keys[1], $keys[3]);
         $this->assertNotSame($keys[0], $keys[1]);
+    }
+
+    /**
+     * @dataProvider provideResultsOfAnIntentReadAgain
+     *
+     * @param array<string, mixed> $charge
+     */
+    public function testShouldNotMoveAPaymentBackWhenItsPageIsOpenedAgain(array $charge, PaymentStatus $expected): void
+    {
+        $context = $this->createContext($this->capturedPayment());
+        $intent = PaymentIntent::constructFrom(FakeStripe::intent('succeeded', [
+            'latest_charge' => FakeStripe::charge($charge),
+        ]));
+        $payments = new StripePayments(new StripeApi(new PlainStripeConfig('pk_test_1', 'sk_test_1')));
+
+        $this->assertSame($expected, $payments->captureResult($context, $intent)->status);
+        $this->assertSame($expected, $payments->authorizeResult($context, $intent)->status);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, PaymentStatus}>
+     */
+    public static function provideResultsOfAnIntentReadAgain(): iterable
+    {
+        yield 'captured' => [[], PaymentStatus::Captured];
+        yield 'refunded' => [[
+            'amount_refunded' => 1234,
+        ], PaymentStatus::Refunded];
+        yield 'disputed' => [[
+            'disputed' => true,
+        ], PaymentStatus::Disputed];
+    }
+
+    private function createContext(Payment $payment): Context
+    {
+        return new Context(
+            $this->gateway(),
+            CaptureCommand::forPayment($payment),
+            new PlainStripeGateway(),
+            new ServerRequest('GET', 'https://shop.example.com/'),
+            $this->payum->getTokenIssuer(),
+            $payment,
+        );
     }
 
     private function paymentWithMethod(?string $reference = null, ?string $customerId = null, ?PaymentMethodType $type = null): Payment

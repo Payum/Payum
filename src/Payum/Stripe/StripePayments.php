@@ -9,6 +9,7 @@ use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Handler\StoredCredential;
 use Payum\Core\Model\PaymentMethodType;
+use Payum\Core\Model\StoredPaymentMethodInterface;
 use Payum\Core\Result\AuthorizeResult;
 use Payum\Core\Result\CaptureResult;
 use Payum\Core\Result\Failure;
@@ -142,7 +143,7 @@ final class StripePayments
      */
     public function customer(Context $context, ?PaymentIntent $intent = null): ?string
     {
-        $customer = $context->customer();
+        $customer = $context->storedPaymentMethod()?->getCustomer() ?? $context->customer();
 
         if (null === $customer) {
             return null;
@@ -203,20 +204,30 @@ final class StripePayments
         return null === $key ? null : hash('sha256', implode(' ', [...$parts, $key]));
     }
 
-    private function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
+    /**
+     * What Stripe saved while taking the payment, for a payment linked to a method that has no reference yet.
+     */
+    public function storedPaymentMethod(Context $context, PaymentIntent $intent): ?StoredPaymentMethodDetails
     {
+        $method = $context->storedPaymentMethod();
         $charge = $intent->latest_charge ?? null;
-        $id = $charge instanceof Charge && Charge::STATUS_SUCCEEDED === $charge->status ? $charge->payment_method : null;
 
-        if (true !== $context->storedCredential()?->isFirst || null === $id) {
+        if (! $method instanceof StoredPaymentMethodInterface || null !== $method->getReference() || ! $charge instanceof Charge || Charge::STATUS_SUCCEEDED !== $charge->status || null === $charge->payment_method) {
             return null;
         }
 
-        $card = $charge->payment_method_details->card ?? null;
+        $details = $charge->payment_method_details ?? null;
+        $mandate = StripePaymentMethod::generatedMandate($details, $charge->customer ?? null);
+
+        if ($mandate instanceof StoredPaymentMethodDetails) {
+            return $mandate;
+        }
+
+        $card = $details->card ?? null;
 
         return StoredPaymentMethodDetails::active(
-            $id,
-            type: null === $card ? PaymentMethodType::Other : PaymentMethodType::Card,
+            $charge->payment_method,
+            type: StripePaymentMethod::type(null === $card ? ($details->type ?? null) : PaymentMethod::TYPE_CARD),
             brand: $card->brand ?? null,
             last4: $card->last4 ?? null,
             expiryMonth: $card->exp_month ?? null,
@@ -224,6 +235,11 @@ final class StripePayments
             networkTransactionId: $card->network_transaction_id ?? null,
             gatewayCustomerId: $charge->customer ?? null,
         );
+    }
+
+    public static function write(Context $context, PaymentIntent $intent): void
+    {
+        StripeState::writeIntent($context->state(), $intent, $context->payment()?->getTotalAmount(), $context->payment()?->getCurrencyCode());
     }
 
     /**
@@ -238,11 +254,6 @@ final class StripePayments
             PaymentMethod::TYPE_CARD === ($intent->payment_method->type ?? null) => new Challenge($url),
             default => new Redirect($url),
         };
-    }
-
-    private static function write(Context $context, PaymentIntent $intent): void
-    {
-        StripeState::writeIntent($context->state(), $intent, $context->payment()?->getTotalAmount(), $context->payment()?->getCurrencyCode());
     }
 
     private static function failure(PaymentIntent $intent): Failure
