@@ -103,14 +103,11 @@ final class NotifyHandler implements NotifyHandlerInterface
             StripeState::writeDispute($state, $event->payload['data']['object']['status']);
         }
 
-        $result = NotifyResult::handled(
+        return $this->payments->withSavedMethod(NotifyResult::handled(
             StripeState::status($state),
             transactionId: $intent->id,
             failure: StripeFailure::fromIntent($intent),
-        );
-        $method = $this->payments->storedPaymentMethod($context, $intent);
-
-        return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
+        ), $context, $intent);
     }
 
     private function handleSetup(WebhookEvent $event, Context $context): NotifyResult

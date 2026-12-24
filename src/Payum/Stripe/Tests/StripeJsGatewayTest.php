@@ -329,7 +329,7 @@ final class StripeJsGatewayTest extends StripeJsTestCase
 
         $this->assertSame(PaymentStatus::Captured, $result->status);
         $this->assertSame('pm_1', $this->stripe->sent[0]['params']['payment_method']);
-        $this->assertSame('true', $this->stripe->sent[0]['params']['off_session']);
+        $this->assertSame('true', $this->stripe->sent[1]['params']['off_session']);
     }
 
     public function testShouldReportADeclinedStoredMethodAndLetItBeChargedAgain(): void

@@ -282,6 +282,37 @@
     switch.
   * Replace `local.save_card` and `local.customer.plan` in the details with a `StoredPaymentMethod` and a
     `Subscription`. See `docs/stripe/store-card-and-use-later.md` and `docs/stripe/subscription-billing.md`.
+* `Payum\Stripe\StripeCheckoutGatewayFactory` is deprecated and removed in 3.0. Register the 2.x gateway instead,
+  under the same name:
+
+  ```php
+  // before
+  $builder->addGateway('stripe', [
+      'factory' => 'stripe_checkout',
+      'publishable_key' => $publishableKey,
+      'secret_key' => $secretKey,
+  ]);
+
+  // after
+  $builder->registerGateway('stripe', new StripeCheckoutConfig($publishableKey, $secretKey, $webhookSecret));
+  ```
+
+  | Factory option | `StripeCheckoutConfig` argument |
+  | :--- | :--- |
+  | `publishable_key` | `publishableKey` |
+  | `secret_key` | `secretKey` |
+  | none | `webhookSecret`, optional, needed to receive webhooks |
+  | `payum.template.obtain_token` | none, the customer pays on a page Stripe hosts |
+
+  * The customer leaves your site to pay and comes back to the capture URL. Send it to the browser as you do for
+    any gateway that redirects.
+  * The details of a new payment hold `checkout_session` and `payment_intent` in place of the fields of a Stripe
+    charge. Read the payment's status rather than its details.
+  * Payments made by the factory's gateway keep their status and can be refunded, and are never charged again.
+  * The gateway takes payment models only. A `Capture` with a plain details array, as in 1.x custom purchases,
+    still needs the factory.
+  * `payum.action.*` options and a `Convert` action of your own do nothing on the new gateway. `local.save_card`
+    and a credit card token are replaced by [stored payment methods](docs/stored-payment-methods.md).
 
 ## 1.5.0
 

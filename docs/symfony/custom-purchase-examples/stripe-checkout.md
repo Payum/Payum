@@ -1,85 +1,53 @@
-# Stripe checkout
+# Stripe Checkout
 
-Steps:
+Stripe Checkout sends your customer to a payment page that Stripe hosts, and back to your application. This
+page shows how to configure it with PayumBundle. It assumes you have followed
+[Get started](../get-it-started.md) and have the entities, routes and controllers from there.
 
-* [Download libraries](stripe-checkout.md#download-libraries)
-* [Configure gateway](stripe-checkout.md#configure-gateway)
-* [Prepare payment](stripe-checkout.md#prepare-payment)
+## Install the package
 
-_**Note**: We assume you followed all steps in_ [_get it started_](../get-it-started.md) _and your basic configuration same as described there._
-
-### Download libraries
-
-Run the following command:
+Install the gateway with [Composer](https://getcomposer.org/):
 
 ```bash
-$ php composer.phar require "payum/stripe"
+composer require payum/stripe
 ```
 
-### Configure gateway
+## Configure the gateway
+
+Register the gateway with your Stripe API keys:
 
 ```yaml
-#app/config/config.yml
-
+# config/packages/payum.yaml
 payum:
     gateways:
-        your_gateway_here:
-            factory: stripe_checkout
-            publishable_key: 'get this from gateway'
-            secret_key:      'get this from gateway'
+        stripe:
+            config: Payum\Stripe\StripeCheckoutConfig
+            arguments:
+                publishableKey: '%env(STRIPE_PUBLISHABLE_KEY)%'
+                secretKey: '%env(STRIPE_SECRET_KEY)%'
+                webhookSecret: '%env(STRIPE_WEBHOOK_SECRET)%'
 ```
 
-_**Attention**: You have to changed `your_gateway_name` to something more descriptive and domain related, for example `post_a_job_with_stripe`._
+The webhook secret cannot be empty. Leave the argument out until you have added a webhook endpoint in Stripe.
 
-### Prepare payment
+## Take a payment
 
-Now we are ready to prepare the payment. Here we set price, currency, cart items details and so. Please note that you have to set details in the payment gateway specific format.
+Use `stripe` as the gateway name in the checkout controller from [Get started](../get-it-started.md). Nothing
+else changes: the bundle's capture route sends the customer to Stripe and receives them when they come back.
 
-```php
-<?php
-//src/Acme/PaymentBundle/Controller
-namespace AcmeDemoBundle\Controller;
+## Receive webhooks
 
-use Acme\PaymentBundle\Entity\PaymentDetails;
-use Payum\Core\Security\SensitiveValue;
-use Symfony\Component\HttpFoundation\Request;
+Stripe tells you by webhook about payments that clear later and customers who do not come back. In the Stripe
+Dashboard, add an endpoint with the URL of the bundle's notify route for this gateway:
 
-class PaymentController extends Controller
-{
-    public function prepareStripeJsPaymentAction(Request $request)
-    {
-        $gatewayName = 'your_gateway_name';
-
-        $storage = $this->getPayum()->getStorage('Acme\PaymentBundle\Entity\PaymentDetails');
-
-        /** @var PaymentDetails $details */
-        $details = $storage->create();
-        $details["amount"] = 100;
-        $details["currency"] = 'USD';
-        $details["description"] = 'a description';
-        $storage->update($details);
-        
-        $captureToken = $this->get('payum')->getTokenFactory()->createCaptureToken(
-            $gatewayName,
-            $details,
-            'acme_payment_done' // the route to redirect after capture;
-        );
-
-        return $this->redirect($captureToken->getTargetUrl());
-    }
-}
+```text
+https://example.com/payment/notify/unsafe/stripe
 ```
 
-That's it. After the payment done you will be redirect to `acme_payment_done` action. Check [this chapter](../purchase-done-action.md) to find out how this done action could look like.
+[Receive webhooks](../webhooks.md) covers this route, and
+[Take payments with Stripe Checkout](../../stripe/checkout.md#receive-webhooks) lists the events to select.
 
-### Next Step
+## Supporting Payum
 
-* [Examples list](../custom-purchase-examples.md).
-
-***
-
-### Supporting Payum
-
-Payum is an MIT-licensed open source project with its ongoing development made possible entirely by the support of community and our customers. If you'd like to join them, please consider:
-
-* [Become a sponsor](https://github.com/sponsors/payum)
+Payum is an MIT-licensed open source project. Its development is paid for by the community and our
+customers. If you would like to join them, [become a sponsor](https://github.com/sponsors/payum).

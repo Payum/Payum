@@ -17,6 +17,7 @@ use Payum\Core\Result\FailureReason;
 use Payum\Core\Result\NextAction\Challenge;
 use Payum\Core\Result\NextAction\Redirect;
 use Payum\Core\Result\PaymentStatus;
+use Payum\Core\Result\Result;
 use Payum\Core\Result\StoredPaymentMethodDetails;
 use Payum\Stripe\Handler\NotifyHandler;
 use Stripe\Charge;
@@ -235,6 +236,23 @@ final class StripePayments
             networkTransactionId: $card->network_transaction_id ?? null,
             gatewayCustomerId: $charge->customer ?? null,
         );
+    }
+
+    /**
+     * Reports the method a first payment saved, for a webhook or a sync that learns of the payment before the
+     * customer comes back.
+     *
+     * @template T of Result
+     *
+     * @param T $result
+     *
+     * @return T
+     */
+    public function withSavedMethod(Result $result, Context $context, PaymentIntent $intent): Result
+    {
+        $method = null === ($intent->setup_future_usage ?? null) ? null : $this->storedPaymentMethod($context, $intent);
+
+        return $method instanceof StoredPaymentMethodDetails ? $result->withStoredPaymentMethod($method) : $result;
     }
 
     public static function write(Context $context, PaymentIntent $intent): void
