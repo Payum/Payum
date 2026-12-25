@@ -34,16 +34,11 @@ final class StripeJsPayments
         $id = StripeState::intentId($context->state());
 
         if (null === $id) {
-            return $this->start($context, $captureMethod, $context->idempotencyKey());
+            return $this->start($context, $captureMethod);
         }
 
         $intent = $this->api->retrieveIntent($id);
         $hasCustomer = $context->token() instanceof TokenInterface;
-
-        if (PaymentIntent::STATUS_CANCELED === $intent->status) {
-            // The key of the first try would make Stripe answer with the intent that was canceled.
-            return $hasCustomer || $this->hasStoredMethod($context) ? $this->start($context, $captureMethod) : $intent;
-        }
 
         if (! StripeJsPage::isNeededFor($intent)) {
             return $intent;
@@ -73,7 +68,7 @@ final class StripeJsPayments
      *
      * @throws ApiErrorException
      */
-    private function start(Context $context, string $captureMethod, ?string $idempotencyKey = null): PaymentIntent|RenderTemplate
+    private function start(Context $context, string $captureMethod): PaymentIntent|RenderTemplate
     {
         if ($this->hasStoredMethod($context)) {
             return $this->payments->charge($context, $captureMethod);
@@ -84,7 +79,7 @@ final class StripeJsPayments
             'automatic_payment_methods' => [
                 'enabled' => true,
             ],
-        ], $idempotencyKey);
+        ], $context->idempotencyKey());
         StripePayments::write($context, $intent);
 
         return $this->page->payment($returnUrl, $intent->client_secret);

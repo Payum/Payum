@@ -81,9 +81,17 @@ final class StripeDirectGatewayTest extends TestCase
      */
     private Payum $payum;
 
+    /**
+     * @var array<string, mixed>
+     */
+    private array $server;
+
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $this->server = $_SERVER;
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         $this->stripe = FakeStripe::install();
         $this->payum = $this->build(new ServerRequest('GET', 'https://shop.example.com/capture.php'));
     }
@@ -91,7 +99,7 @@ final class StripeDirectGatewayTest extends TestCase
     protected function tearDown(): void
     {
         ApiRequestor::setHttpClient(CurlClient::instance());
-        unset($_SERVER['HTTP_HOST']);
+        $_SERVER = $this->server;
     }
 
     public function testShouldSayWhatItIs(): void
@@ -450,6 +458,21 @@ final class StripeDirectGatewayTest extends TestCase
         $this->assertAsksForACard($this->gateway()->execute(CaptureCommand::forToken($token)));
 
         $this->assertSame('get', $this->stripe->sent[array_key_last($this->stripe->sent)]['method']);
+    }
+
+    public function testShouldNotChargeAnotherMethodOnceTheMerchantCanceled(): void
+    {
+        [$payment, $token] = $this->challengedPayment();
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $this->gateway()->execute(CancelCommand::forPayment($payment));
+        $this->storage()->update($payment);
+        $sent = count($this->stripe->sent);
+
+        $this->stripe->willAnswer(FakeStripe::intent('canceled'));
+        $this->executeInANewRequest(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')));
+
+        $this->assertCount($sent + 1, $this->stripe->sent);
+        $this->assertSame(PaymentStatus::Canceled, $this->reload($payment)->getStatus());
     }
 
     /**

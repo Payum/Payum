@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Payum\Stripe\Tests;
 
 use Payum\Core\Command\AuthorizeCommand;
+use Payum\Core\Command\CancelCommand;
 use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\DeletePaymentMethodCommand;
 use Payum\Core\Command\SavePaymentMethodCommand;
@@ -233,22 +234,23 @@ final class StripeJsGatewayTest extends StripeJsTestCase
         $this->assertShowsPage($this->payum->capture(Request::create($token->getTargetUrl())), 'pi_1_secret_x');
     }
 
-    public function testShouldStartANewIntentWhenTheOldOneWasCanceled(): void
+    public function testShouldNotTakeAPaymentTheMerchantCanceled(): void
     {
         $this->stripe
             ->willAnswer(FakeStripe::intent('requires_payment_method'))
             ->willAnswer(FakeStripe::intent('canceled'))
-            ->willAnswer(FakeStripe::intent('requires_payment_method', [
-                'id' => 'pi_2',
-                'client_secret' => 'pi_2_secret_y',
-            ]));
+            ->willAnswer(FakeStripe::intent('canceled'));
         $payment = $this->payment();
         $token = $this->token(TokenPurpose::Capture, $payment);
 
         $this->payum->capture(Request::create($token->getTargetUrl()));
+        $this->gateway()->execute(CancelCommand::forPayment($payment));
+        $response = $this->payum->capture(Request::create($token->getTargetUrl()));
 
-        $this->assertShowsPage($this->payum->capture(Request::create($token->getTargetUrl())), 'pi_2_secret_y');
-        $this->assertSame('pi_2', $payment->getDetails()['payment_intent']['id']);
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertCount(3, $this->stripe->sent);
+        $this->assertSame('pi_1', $payment->getDetails()['payment_intent']['id']);
+        $this->assertSame(PaymentStatus::Canceled, $payment->getStatus());
     }
 
     public function testShouldNotCreateAnIntentWithoutAPageToShow(): void

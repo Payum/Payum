@@ -123,7 +123,7 @@ final class StripeDirectCharge
 
                 return $this->charge($command, $context, $card, $form, null, $restart);
             case PaymentIntent::STATUS_CANCELED:
-                return $retry || null !== $restart ? $this->charge($command, $context, $card, $form, null, $restart) : $intent;
+                return null !== $restart ? $this->charge($command, $context, $card, $form, null, $restart) : $intent;
             default:
                 return $intent;
         }
