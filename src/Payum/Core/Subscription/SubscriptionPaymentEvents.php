@@ -9,6 +9,7 @@ use Payum\Core\Event\SubscriptionPaymentFailed;
 use Payum\Core\Event\SubscriptionPaymentSucceeded;
 use Payum\Core\Handler\Context;
 use Payum\Core\Model\PaymentInterface;
+use Payum\Core\Model\PaymentStatuses;
 use Payum\Core\Model\SubjectInterface;
 use Payum\Core\Model\SubscriptionInterface;
 use Payum\Core\Model\SubscriptionPaymentInterface;
@@ -26,7 +27,8 @@ final class SubscriptionPaymentEvents
      * Announces a payment of a subscription that succeeded or failed.
      *
      * @param CommandInterface<Result> $command
-     * @param PaymentStatus|null $from an authorization already announced the charge it is later captured for
+     * @param PaymentStatus|null $from an authorization already announced the charge it is later captured for, and a
+     *                                 dispute that is won brings back a charge that was announced
      */
     public static function dispatch(EventDispatcherInterface $events, CommandInterface $command, Context $context, SubjectInterface $payment, ?PaymentStatus $from, PaymentStatus $to, ?Failure $failure, bool $isFirst): void
     {
@@ -36,7 +38,7 @@ final class SubscriptionPaymentEvents
             return;
         }
 
-        $succeededBefore = in_array($from, [PaymentStatus::Authorized, PaymentStatus::Captured], true);
+        $succeededBefore = PaymentStatus::Authorized === $from || PaymentStatuses::isSettled($from);
 
         $event = match (true) {
             ! $succeededBefore && in_array($to, [PaymentStatus::Captured, PaymentStatus::Authorized], true) => new SubscriptionPaymentSucceeded($command, $context, $subscription, $payment, $isFirst),

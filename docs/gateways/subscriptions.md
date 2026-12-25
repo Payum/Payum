@@ -150,6 +150,8 @@ final class CreateSubscriptionHandler implements CreateSubscriptionHandlerInterf
             $invoice['id'],
             new Money($invoice['amount'], new Currency($invoice['currency'])),
             PaymentStatus::Captured,
+            details: ['charge_id' => $invoice['charge_id']],
+            references: [$invoice['charge_id']],
         ));
     }
 }
@@ -246,6 +248,8 @@ public function handle(NotifyCommand $command, WebhookEvent $event, Context $con
             $paid ? PaymentStatus::Captured : PaymentStatus::Failed,
             failure: $paid ? null : new Failure(FailureReason::Declined, $invoice['decline_code']),
             isFirst: 'subscription_create' === $invoice['billing_reason'],
+            details: ['charge_id' => $invoice['charge_id']],
+            references: [$invoice['charge_id']],
         ));
 }
 ```
@@ -255,6 +259,18 @@ optionally a failure and the end of the period it pays for. For a new id, Payum 
 to the subscription. For an id it has seen before, it updates that payment, so `invoice.paid` after an
 earlier `invoice.payment_failed` turns the same payment `Captured`. Either way it dispatches
 `StatusChanged`, `SubscriptionPaymentSucceeded` or `SubscriptionPaymentFailed`.
+
+A payment recorded this way can be refunded and synced like any other, when you give it what your handlers
+need:
+
+- `details` is written to the payment's details. Put in it what your refund and sync handlers read from
+  `$context->state()`, in the form your capture handler stores it. Never put card data or a client secret
+  in it.
+- `references` lists other ids the PSP uses for the same charge. A webhook about a refund or a dispute
+  often names the charge and not the invoice. Payum finds the payment by any of these ids.
+
+Once a payment is captured, a webhook that reports the same capture again changes nothing. A refund or a
+dispute recorded in the meantime stays.
 
 {% hint style="warning" %}
 Return `PaymentStatus::Failed` for a declined charge. Payum dispatches `SubscriptionPaymentFailed` only

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Payum\Core\Middleware;
 
+use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\Command\CommandInterface;
 use Payum\Core\Command\CreateSubscriptionCommand;
 use Payum\Core\Event\NullEventDispatcher;
@@ -11,11 +12,13 @@ use Payum\Core\Exception\InvalidArgumentException;
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Handler\Context;
 use Payum\Core\Model\PaymentInterface;
+use Payum\Core\Model\PaymentStatuses;
 use Payum\Core\Model\SubscriptionInterface;
 use Payum\Core\Reference\ReferenceIndexInterface;
 use Payum\Core\Reference\ReferenceNamespace;
 use Payum\Core\Registry\StorageRegistryInterface;
 use Payum\Core\Result\NotifyResult;
+use Payum\Core\Result\PaymentStatus;
 use Payum\Core\Result\Renewal;
 use Payum\Core\Result\Result;
 use Payum\Core\Result\SubscriptionResult;
@@ -74,13 +77,28 @@ final class RecordRenewalMiddleware implements MiddlewareInterface, HasPriority
             throw new LogicException('the handler reported a renewal but the command carries no subscription to record it on; dispatch it with a Subscription or a webhook that names one');
         }
 
-        $payment = $this->recorded($context, $renewal) ?? $this->payments->create($subscription, $renewal);
+        $payment = $this->recorded($context, $renewal);
+
+        // The payment may have been refunded or disputed since, which a redelivered report knows nothing about.
+        if ($payment instanceof PaymentInterface && PaymentStatus::Captured === $renewal->status && PaymentStatuses::isSettled(PaymentStatuses::of($payment))) {
+            return $result;
+        }
+
+        $payment ??= $this->payments->create($subscription, $renewal);
         $storage = $this->storages->getStorage($payment);
+
+        if ([] !== $renewal->details) {
+            $details = ArrayObject::ensureArrayObject($payment->getDetails());
+            $details->replace($renewal->details);
+            $payment->setDetails($details);
+        }
 
         $change = PaymentStatusChange::record($payment, $renewal->status);
         $storage->update($payment);
 
-        SubjectIdentity::record($this->references, $this->storages, $context, $payment, $renewal->transactionId, $gatewayName);
+        foreach ([$renewal->transactionId, ...$renewal->references] as $reference) {
+            SubjectIdentity::record($this->references, $this->storages, $context, $payment, $reference, $gatewayName);
+        }
 
         $change?->announce($this->events, $command, $context, $renewal->failure, $command instanceof CreateSubscriptionCommand || $renewal->isFirst);
 

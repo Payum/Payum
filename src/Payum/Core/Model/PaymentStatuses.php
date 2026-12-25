@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Payum\Core\Model;
 
 use Payum\Core\Result\PaymentStatus;
+use function in_array;
 
 /**
  * Reads and writes the status of a payment, whether or not it tracks one.
@@ -35,6 +36,20 @@ final class PaymentStatuses
         $payment->setStatus($status);
 
         return true;
+    }
+
+    /**
+     * Whether the whole amount was taken, whatever happened to the money afterwards.
+     */
+    public static function isSettled(?PaymentStatus $status): bool
+    {
+        return in_array($status, [
+            PaymentStatus::Captured,
+            PaymentStatus::PartiallyRefunded,
+            PaymentStatus::Refunded,
+            PaymentStatus::Disputed,
+            PaymentStatus::ChargedBack,
+        ], true);
     }
 
     public static function isTracked(object $payment): bool

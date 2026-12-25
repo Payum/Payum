@@ -150,6 +150,84 @@ final class RecordRenewalMiddlewareTest extends TestCase
         $this->assertSame(PaymentStatus::Captured, $events[1]->to);
     }
 
+    public function testShouldKeepTheDetailsTheGatewayReports(): void
+    {
+        $payum = $this->subscribed();
+
+        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Failed, details: [
+            'charge' => 'ch_1',
+        ]);
+        $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
+        $this->assertSame([
+            'charge' => 'ch_1',
+        ], $this->payments()[0]->getDetails());
+
+        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Captured, details: [
+            'charge' => 'ch_2',
+        ]);
+        $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
+
+        $payments = $this->payments();
+        $this->assertCount(1, $payments);
+        $this->assertSame([
+            'charge' => 'ch_2',
+        ], $payments[0]->getDetails());
+    }
+
+    /**
+     * @dataProvider provideStatusesAfterACapture
+     */
+    public function testARedeliveredRenewalShouldNotUndoWhatHappenedToThePaymentSince(PaymentStatus $status): void
+    {
+        $payum = $this->subscribed();
+        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Captured, details: [
+            'refunded' => 0,
+        ]);
+        $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
+        $payment = $this->payments()[0];
+        $payment->setStatus($status);
+        $payment->setDetails([
+            'refunded' => 1500,
+        ]);
+        $payum->getStorage(Payment::class)->update($payment);
+        $this->events->dispatched = [];
+
+        $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
+
+        $payments = $this->payments();
+        $this->assertCount(1, $payments);
+        $this->assertSame($status, $payments[0]->getStatus());
+        $this->assertSame([
+            'refunded' => 1500,
+        ], $payments[0]->getDetails());
+        $this->assertCount(0, $this->events->ofType(StatusChanged::class));
+        $this->assertCount(0, $this->events->ofType(SubscriptionPaymentSucceeded::class));
+    }
+
+    /**
+     * @return iterable<string, array{PaymentStatus}>
+     */
+    public static function provideStatusesAfterACapture(): iterable
+    {
+        yield 'captured' => [PaymentStatus::Captured];
+        yield 'refunded in part' => [PaymentStatus::PartiallyRefunded];
+        yield 'refunded' => [PaymentStatus::Refunded];
+        yield 'disputed' => [PaymentStatus::Disputed];
+        yield 'charged back' => [PaymentStatus::ChargedBack];
+    }
+
+    public function testShouldFindTheRenewalPaymentByItsOtherReferences(): void
+    {
+        $payum = $this->subscribed();
+        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Captured, references: ['ch_1']);
+
+        $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
+
+        $invoice = $this->index->find(AcmeRenewalGateway::class, 'in_1')?->getIdentity();
+        $this->assertSame(Payment::class, $invoice?->getClass());
+        $this->assertEquals($invoice, $this->index->find(AcmeRenewalGateway::class, 'ch_1')?->getIdentity());
+    }
+
     public function testARedeliveredRenewalThatNamesItsTransactionShouldNotCreateASecondPayment(): void
     {
         $payum = $this->subscribed();
@@ -214,18 +292,27 @@ final class RecordRenewalMiddlewareTest extends TestCase
             {
                 $payment = new Payment();
                 $payment->setNumber('order-for-' . $renewal->transactionId);
+                $payment->setDetails([
+                    'order' => 7,
+                ]);
 
                 return $payment;
             }
         };
         $payum = $this->subscribed(static fn (PayumBuilder $builder): PayumBuilder => $builder->setRenewalPaymentFactory($factory));
-        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Captured);
+        AcmeRenewalCreateHandler::$renewal = new Renewal('in_1', Money::EUR(1500), PaymentStatus::Captured, details: [
+            'charge' => 'ch_1',
+        ]);
 
         $payum->webhook('acme', Request::create('https://payum.dev/webhooks/acme', 'POST'));
 
         $payments = $this->payments();
         $this->assertCount(1, $payments);
         $this->assertSame('order-for-in_1', $payments[0]->getNumber());
+        $this->assertSame([
+            'order' => 7,
+            'charge' => 'ch_1',
+        ], $payments[0]->getDetails());
         $this->assertSame(PaymentStatus::Captured, $payments[0]->getStatus());
     }
 
