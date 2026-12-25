@@ -89,9 +89,41 @@ add these events:
 * `setup_intent.succeeded`, for trials
 
 Payum records each charge as a payment linked to the subscription.
-[Know about each charge](../subscriptions.md#know-about-each-charge) shows how to react to them. The payment
-holds the id of Stripe's invoice. To refund one of these payments, use the Stripe Dashboard: Payum cannot
-refund it.
+[Know about each charge](../subscriptions.md#know-about-each-charge) shows how to react to them. The
+payment's number is the id of Stripe's invoice, unless you create the payments with a factory of your own.
+
+## Refund a charge
+
+Refund the first charge or any renewal like every other payment, in full or in part:
+
+```php
+<?php
+
+use Payum\Core\Command\RefundCommand;
+use Payum\Core\Model\Payment;
+
+require __DIR__.'/config.php';
+
+$payment = $payum->getStorage(Payment::class)->find('in_...');
+
+$payum->getGateway('stripe_js')->execute(RefundCommand::forPayment($payment, 250)); // leave out 250 to refund all of it
+
+$payum->getStorage(Payment::class)->update($payment);
+```
+
+`find()` takes the id your storage gives the payment. The sample works with a storage that uses the
+payment's number as its id.
+
+A refund does not cancel the subscription: Stripe charges the customer again at the next period. To stop
+that, [cancel the subscription](#cancel-or-refresh-a-subscription) too.
+
+Payum also records refunds you make in the Stripe Dashboard, and disputes, when your webhook receives
+`charge.refunded`, `charge.dispute.created` and `charge.dispute.closed`.
+
+{% hint style="warning" %}
+An invoice you marked as paid outside Stripe has no charge to give back. Refunding its payment throws a
+`Payum\Core\Exception\LogicException`. Return the money the way the customer paid it.
+{% endhint %}
 
 ## Cancel or refresh a subscription
 

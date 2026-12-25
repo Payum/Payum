@@ -23,7 +23,8 @@ use function strcasecmp;
  * Reads and writes what the gateways keep in a payment's details.
  *
  * A payment made through a PaymentIntent keeps it under `payment_intent`. One charged by a 1.x gateway has
- * the fields of its Charge at the top level. A Checkout Session is kept under `checkout_session`.
+ * the fields of its Charge at the top level. A Checkout Session is kept under `checkout_session`. A charge
+ * on a subscription has the id of its invoice under `invoice`.
  */
 final class StripeState
 {
@@ -32,6 +33,8 @@ final class StripeState
     public const BY_MERCHANT = 'merchant';
 
     public const INTENT = 'payment_intent';
+
+    public const INVOICE = 'invoice';
 
     public const SETUP = 'setup_intent';
 
@@ -187,6 +190,16 @@ final class StripeState
     }
 
     /**
+     * The invoice of the subscription this payment was a charge for.
+     *
+     * @param ArrayAccess<string, mixed> $state
+     */
+    public static function invoiceId(ArrayAccess $state): ?string
+    {
+        return $state[self::INVOICE] ?? null;
+    }
+
+    /**
      * The charge a 1.x gateway made.
      *
      * @param ArrayAccess<string, mixed> $state
@@ -208,6 +221,11 @@ final class StripeState
 
         if (! $settled && null !== self::sessionId($state)) {
             return self::sessionStatus($state[self::SESSION], is_array($intent) ? $intent : null);
+        }
+
+        // As the invoice's events report it: the charge failed, and Stripe may try it again.
+        if (is_array($intent) && null !== self::invoiceId($state) && in_array($intent['status'], [PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD, PaymentIntent::STATUS_REQUIRES_ACTION], true)) {
+            return PaymentStatus::Failed;
         }
 
         return is_array($intent) ? self::intentStatus($intent) : self::chargeStatus(ArrayObject::ensureArrayObject($state));

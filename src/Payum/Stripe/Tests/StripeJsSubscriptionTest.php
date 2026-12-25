@@ -7,11 +7,15 @@ namespace Payum\Stripe\Tests;
 use DateTimeImmutable;
 use Payum\Core\Command\CancelSubscriptionCommand;
 use Payum\Core\Command\CreateSubscriptionCommand;
+use Payum\Core\Command\RefundCommand;
+use Payum\Core\Command\SyncCommand;
 use Payum\Core\Command\SyncSubscriptionCommand;
 use Payum\Core\Event\SubscriptionPaymentFailed;
 use Payum\Core\Event\SubscriptionPaymentSucceeded;
+use Payum\Core\Exception\LogicException;
 use Payum\Core\Model\BillingInterval;
 use Payum\Core\Model\IntervalUnit;
+use Payum\Core\Model\Payment;
 use Payum\Core\Model\StoredPaymentMethod;
 use Payum\Core\Model\Subscription;
 use Payum\Core\Result\FailureReason;
@@ -329,6 +333,231 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
         $this->assertSame(SubscriptionStatus::PastDue, $subscription->getStatus());
     }
 
+    public function testShouldRefundTheFirstCharge(): void
+    {
+        $this->activeSubscription();
+        $payment = $this->recorded('in_1');
+        $this->assertKeepsNoSecret($payment);
+
+        $this->stripe->willAnswer($this->refund(500))->willAnswer($this->paidIntent(500));
+        $result = $this->gateway()->execute(RefundCommand::forPayment($payment));
+
+        $this->assertSame(PaymentStatus::Refunded, $result->status);
+        $this->assertSame(PaymentStatus::Refunded, $payment->getStatus());
+        $this->assertSame('pi_1', $this->stripe->sent[0]['params']['payment_intent']);
+    }
+
+    public function testShouldRefundAFirstChargeReportedByAWebhook(): void
+    {
+        $this->stripe
+            ->willAnswer($this->stripeSubscription('incomplete'))
+            ->willAnswer($this->invoice('open', 'processing'));
+        $this->gateway()->execute(CreateSubscriptionCommand::forSubscription($this->subscription($this->method('pm_1'))));
+        $this->metadata = $this->stripe->sent[0]['params']['metadata'];
+        $invoice = $this->invoice('paid', 'succeeded', [], [
+            'id' => 'pi_4',
+        ]);
+        $this->stripe->willAnswer($invoice)->willAnswer($this->stripeSubscription('active'));
+        $this->webhook('invoice.paid', $this->withReference($invoice));
+        $this->assertTrue($this->lastEvent(SubscriptionPaymentSucceeded::class)->isFirst);
+        $payment = $this->recorded('in_1');
+
+        $this->stripe->willAnswer($this->refund(500))->willAnswer($this->paidIntent(500, 'pi_4'));
+        $this->gateway()->execute(RefundCommand::forPayment($payment));
+
+        $this->assertSame('pi_4', $this->refundedIntent());
+        $this->assertSame(PaymentStatus::Refunded, $payment->getStatus());
+    }
+
+    public function testShouldRefundPartOfARenewal(): void
+    {
+        $payment = $this->renewed();
+
+        $this->stripe->willAnswer($this->refund(200))->willAnswer($this->paidIntent(200));
+        $this->gateway()->execute(RefundCommand::forPayment($payment, 200));
+
+        $this->assertSame(200, $this->stripe->sent[0]['params']['amount']);
+        $this->assertSame('pi_2', $this->stripe->sent[0]['params']['payment_intent']);
+        $this->assertSame(PaymentStatus::PartiallyRefunded, $payment->getStatus());
+    }
+
+    public function testShouldSyncARenewal(): void
+    {
+        $payment = $this->renewed();
+        $this->stripe->willAnswer($this->paidIntent())->willAnswer($this->paidIntent(500));
+
+        $this->gateway()->execute(SyncCommand::forPayment($payment));
+        $this->assertSame(PaymentStatus::Captured, $payment->getStatus());
+
+        $this->gateway()->execute(SyncCommand::forPayment($payment));
+        $this->assertSame(PaymentStatus::Refunded, $payment->getStatus());
+    }
+
+    public function testAnUnpaidRenewalShouldStayFailedWhenItIsSynced(): void
+    {
+        $this->activeSubscription();
+        $this->invoiceWebhook('invoice.payment_failed', 'open', 'requires_payment_method');
+        $payment = $this->recorded('in_2');
+        $this->stripe->willAnswer(FakeStripe::intent('requires_payment_method', [
+            'id' => 'pi_2',
+        ]));
+
+        $this->gateway()->execute(SyncCommand::forPayment($payment));
+
+        $this->assertSame(PaymentStatus::Failed, $payment->getStatus());
+    }
+
+    public function testShouldRefundARenewalPaidByARetry(): void
+    {
+        $this->activeSubscription();
+        $this->invoiceWebhook('invoice.payment_failed', 'open', 'requires_payment_method');
+        $this->assertSame(PaymentStatus::Failed, $this->recorded('in_2')->getStatus());
+
+        $this->invoiceWebhook('invoice.paid', 'paid', 'succeeded', 'pi_3');
+        $payment = $this->recorded('in_2');
+        $this->assertSame(PaymentStatus::Captured, $payment->getStatus());
+
+        $this->stripe->willAnswer($this->refund(500))->willAnswer($this->paidIntent(500, 'pi_3'));
+        $this->gateway()->execute(RefundCommand::forPayment($payment));
+
+        $this->assertSame('pi_3', $this->refundedIntent());
+        $this->assertSame(PaymentStatus::Refunded, $payment->getStatus());
+    }
+
+    public function testARedeliveredInvoiceShouldNotUndoARefund(): void
+    {
+        $payment = $this->renewed();
+        $this->stripe->willAnswer($this->refund(500))->willAnswer($this->paidIntent(500));
+        $this->gateway()->execute(RefundCommand::forPayment($payment));
+        $this->payum->getStorage(Payment::class)->update($payment);
+        $details = $payment->getDetails();
+
+        $this->invoiceWebhook('invoice.paid', 'paid', 'succeeded');
+
+        $payment = $this->recorded('in_2');
+        $this->assertSame(PaymentStatus::Refunded, $payment->getStatus());
+        $this->assertSame($details, $payment->getDetails());
+    }
+
+    public function testShouldRecordARefundMadeInTheDashboard(): void
+    {
+        $this->renewed();
+        $this->stripe->willAnswer($this->paidIntent(500));
+
+        $this->webhook('charge.refunded', FakeStripe::charge([
+            'payment_intent' => 'pi_2',
+            'metadata' => [],
+        ]));
+
+        $this->assertSame(PaymentStatus::Refunded, $this->recorded('in_2')->getStatus());
+    }
+
+    public function testShouldFollowADisputeOverARenewal(): void
+    {
+        $this->renewed();
+        $announced = $this->countSucceeded();
+        $dispute = [
+            'id' => 'dp_1',
+            'object' => 'dispute',
+            'payment_intent' => 'pi_2',
+            'metadata' => [],
+        ];
+        $intent = $this->paidIntent(charge: [
+            'disputed' => true,
+        ]);
+
+        $this->stripe->willAnswer($intent);
+        $this->webhook('charge.dispute.created', $dispute + [
+            'status' => 'needs_response',
+        ]);
+        $this->assertSame(PaymentStatus::Disputed, $this->recorded('in_2')->getStatus());
+
+        $this->stripe->willAnswer($intent);
+        $this->webhook('charge.dispute.closed', $dispute + [
+            'status' => 'won',
+        ]);
+        $this->assertSame(PaymentStatus::Captured, $this->recorded('in_2')->getStatus());
+        $this->assertSame($announced, $this->countSucceeded());
+    }
+
+    /**
+     * @dataProvider provideEventsAboutTheCharge
+     *
+     * @param array<string, mixed> $object
+     */
+    public function testShouldLeaveHowARenewalWentToItsInvoice(string $type, array $object): void
+    {
+        $this->activeSubscription();
+        $this->invoiceWebhook('invoice.payment_failed', 'open', 'requires_payment_method');
+        $this->stripe->sent = [];
+
+        $response = $this->webhook($type, $object);
+
+        $this->assertLessThan(300, $response->getStatusCode());
+        $this->assertSame([], $this->stripe->sent);
+        $this->assertSame(PaymentStatus::Failed, $this->recorded('in_2')->getStatus());
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>}>
+     */
+    public static function provideEventsAboutTheCharge(): iterable
+    {
+        yield 'intent' => ['payment_intent.succeeded', FakeStripe::intent('succeeded', [
+            'id' => 'pi_2',
+        ])];
+        yield 'charge' => ['charge.succeeded', FakeStripe::charge([
+            'payment_intent' => 'pi_2',
+        ])];
+    }
+
+    /**
+     * @dataProvider provideInvoicesWithoutACharge
+     *
+     * @param list<array<string, mixed>> $payments
+     */
+    public function testShouldRefuseToRefundAnInvoicePaidWithoutACharge(array $payments): void
+    {
+        $this->activeSubscription();
+        $this->invoiceWebhook('invoice.payment_failed', 'open', 'requires_payment_method');
+        $invoice = $this->invoice('paid', 'canceled', [
+            'id' => 'in_2',
+            'billing_reason' => 'subscription_cycle',
+            'payments' => [
+                'object' => 'list',
+                'data' => $payments,
+            ],
+        ]);
+        $this->stripe->willAnswer($invoice)->willAnswer($this->stripeSubscription('active'));
+        $this->webhook('invoice.paid', $this->withReference($invoice));
+        $payment = $this->recorded('in_2');
+
+        $this->gateway()->execute(SyncCommand::forPayment($payment));
+        $this->assertSame(PaymentStatus::Captured, $payment->getStatus());
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('the invoice in_2 was paid without a Stripe charge');
+
+        $this->gateway()->execute(RefundCommand::forPayment($payment));
+    }
+
+    /**
+     * @return iterable<string, array{list<array<string, mixed>>}>
+     */
+    public static function provideInvoicesWithoutACharge(): iterable
+    {
+        yield 'no payment' => [[]];
+        yield 'an intent nobody paid' => [[[
+            'id' => 'inpay_1',
+            'object' => 'invoice_payment',
+            'is_default' => true,
+            'payment' => [
+                'type' => 'payment_intent',
+                'payment_intent' => FakeStripe::intent('canceled'),
+            ],
+        ]]];
+    }
+
     public function testShouldRecordAnEndedSubscriptionFromAWebhook(): void
     {
         $subscription = $this->activeSubscription();
@@ -403,6 +632,86 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
         $this->assertInstanceOf($class, $found);
 
         return $found;
+    }
+
+    private function countSucceeded(): int
+    {
+        return count(array_filter($this->events, static fn (object $event): bool => $event instanceof SubscriptionPaymentSucceeded));
+    }
+
+    private function refundedIntent(): ?string
+    {
+        foreach ($this->stripe->sent as $sent) {
+            if ('/v1/refunds' === $sent['path']) {
+                return $sent['params']['payment_intent'];
+            }
+        }
+
+        return null;
+    }
+
+    private function renewed(): Payment
+    {
+        $this->activeSubscription();
+        $this->invoiceWebhook('invoice.paid', 'paid', 'succeeded');
+        $this->stripe->sent = [];
+
+        return $this->recorded('in_2');
+    }
+
+    private function invoiceWebhook(string $type, string $status, string $intentStatus, string $intentId = 'pi_2'): void
+    {
+        $invoice = $this->invoice($status, $intentStatus, [
+            'id' => 'in_2',
+            'billing_reason' => 'subscription_cycle',
+        ], [
+            'id' => $intentId,
+        ]);
+        $this->stripe->willAnswer($invoice)->willAnswer($this->stripeSubscription('active'));
+        $this->webhook($type, $this->withReference($invoice));
+    }
+
+    /**
+     * Read back from the storage, as an application would.
+     */
+    private function recorded(string $invoiceId): Payment
+    {
+        $payment = $this->payum->getStorage(Payment::class)->find($invoiceId);
+        $this->assertInstanceOf(Payment::class, $payment);
+
+        return $payment;
+    }
+
+    /**
+     * @param array<string, mixed> $charge
+     *
+     * @return array<string, mixed>
+     */
+    private function paidIntent(int $refunded = 0, string $id = 'pi_2', array $charge = []): array
+    {
+        return FakeStripe::intent('succeeded', [
+            'id' => $id,
+            'amount' => 500,
+            'amount_received' => 500,
+            'latest_charge' => FakeStripe::charge($charge + [
+                'amount' => 500,
+                'amount_refunded' => $refunded,
+                'refunded' => 500 === $refunded,
+            ]),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function refund(int $amount): array
+    {
+        return [
+            'id' => 're_1',
+            'object' => 'refund',
+            'status' => 'succeeded',
+            'amount' => $amount,
+        ];
     }
 
     private function subscription(StoredPaymentMethod $method, ?string $plan = 'price_1'): Subscription
@@ -517,7 +826,11 @@ final class StripeJsSubscriptionTest extends StripeJsTestCase
                     'is_default' => true,
                     'payment' => [
                         'type' => 'payment_intent',
-                        'payment_intent' => FakeStripe::intent($intentStatus, $intent),
+                        'payment_intent' => FakeStripe::intent($intentStatus, $intent + [
+                            'amount' => 500,
+                            'amount_received' => 'succeeded' === $intentStatus ? 500 : 0,
+                            'latest_charge' => 'ch_1',
+                        ]),
                     ],
                 ]],
             ],
