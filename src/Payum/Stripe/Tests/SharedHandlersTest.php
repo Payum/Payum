@@ -68,9 +68,17 @@ final class SharedHandlersTest extends TestCase
      */
     private Payum $payum;
 
+    /**
+     * @var array<string, mixed>
+     */
+    private array $server;
+
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $this->server = $_SERVER;
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         $this->stripe = FakeStripe::install();
         $this->payum = (new PayumBuilder())
             ->addDefaultStorages()
@@ -82,7 +90,7 @@ final class SharedHandlersTest extends TestCase
     protected function tearDown(): void
     {
         ApiRequestor::setHttpClient(CurlClient::instance());
-        unset($_SERVER['HTTP_HOST']);
+        $_SERVER = $this->server;
     }
 
     public function testShouldRefundTheRestOfAPayment(): void

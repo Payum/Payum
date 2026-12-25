@@ -178,12 +178,15 @@ final class CardFormTest extends TestCase
 
     private function render(RenderTemplate $form): string
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $server = $_SERVER;
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
 
         try {
             return (new PayumBuilder())->addDefaultStorages()->getPayum()->renderer()->render($form->template, $form->context);
         } finally {
-            unset($_SERVER['HTTP_HOST']);
+            $_SERVER = $server;
         }
     }
 

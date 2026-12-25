@@ -37,9 +37,17 @@ final class ChallengeRoundTripTest extends TestCase
      */
     private Payum $payum;
 
+    /**
+     * @var array<string, mixed>
+     */
+    private array $server;
+
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $this->server = $_SERVER;
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         ChallengingCaptureHandler::$parameters = [];
         $this->payum = (new PayumBuilder())
             ->addDefaultStorages()
@@ -50,7 +58,7 @@ final class ChallengeRoundTripTest extends TestCase
 
     protected function tearDown(): void
     {
-        unset($_SERVER['HTTP_HOST']);
+        $_SERVER = $this->server;
     }
 
     public function testShouldRedirectToAChallengeWithoutParametersAndFinishOnTheWayBack(): void

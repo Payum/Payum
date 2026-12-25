@@ -42,9 +42,17 @@ abstract class StripeJsTestCase extends TestCase
      */
     protected array $events = [];
 
+    /**
+     * @var array<string, mixed>
+     */
+    private array $server;
+
     protected function setUp(): void
     {
-        $_SERVER['HTTP_HOST'] = 'shop.example.com';
+        $this->server = $_SERVER;
+        $_SERVER = [
+            'HTTP_HOST' => 'shop.example.com',
+        ];
         $this->stripe = FakeStripe::install();
         $dispatcher = $this->createMock(EventDispatcherInterface::class);
         $dispatcher->method('dispatch')->willReturnCallback(function (object $event): object {
@@ -65,7 +73,7 @@ abstract class StripeJsTestCase extends TestCase
     protected function tearDown(): void
     {
         ApiRequestor::setHttpClient(CurlClient::instance());
-        unset($_SERVER['HTTP_HOST']);
+        $_SERVER = $this->server;
     }
 
     protected function gateway(): Gateway
