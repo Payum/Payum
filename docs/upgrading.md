@@ -179,6 +179,11 @@ against that request's URI. Extend `Payum\Core\Security\HttpRequestVerifier` to 
   `Payum\Core\Bridge\Symfony` no longer implement Symfony's `ContainerAwareInterface`, which Symfony 7
   removed. If you relied on the interface to get the container set, call `setContainer()` yourself, or
   add a `calls` entry to the service definition.
+- Options of a gateway config stored in a database are no longer resolved as `%parameter%` or `@service`
+  references; the gateway gets the stored text. Move a reference you kept in the database to the config of
+  the gateway factory, with `PayumBuilder::addGatewayFactoryConfig()`. A core gateway factory of your own
+  that resolves references must skip the options listed under
+  `Payum\Core\Registry\DynamicRegistry::STORED_OPTIONS`.
 - A custom token storage keyed on `Payum\Core\Security\TokenInterface` should find tokens by their hash.
   Core's `GetToken` action looks a token up by hash, as `HttpRequestVerifier` always has.
 

@@ -13,6 +13,11 @@
   * The `Payum\Core\Bridge\Symfony\Validator\Constraints\CreditCardDate` constraint takes `min`,
     `minMessage` and `invalidMessage` as named arguments too: `new CreditCardDate(min: 'today')`. An
     options array still works.
+* Options of a gateway config stored in a database are no longer resolved as `%parameter%` or `@service`
+  references; the gateway gets the stored text. Move a reference you kept in the database to the config of
+  the gateway factory, with `PayumBuilder::addGatewayFactoryConfig()`. A core gateway factory of your own
+  that resolves references must skip the options listed under
+  `Payum\Core\Registry\DynamicRegistry::STORED_OPTIONS`.
 * Doctrine ORM `^2.14 || ^3.0` and DBAL `^3.0 || ^4.0` are supported. DBAL 2 and ORM before 2.14 are not.
   * The token mapping (`Token.orm.xml`) stores `details` in an `object` column, a type DBAL 4 removed. On
     DBAL 4, call `Payum\Core\Bridge\Doctrine\Types\DbalObjectType::register()` before creating the entity
