@@ -7,7 +7,12 @@ namespace Payum\Core\Tests\Bridge\Symfony;
 use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\Bridge\Symfony\ContainerAwareCoreGatewayFactory;
 use Payum\Core\CoreGatewayFactory;
+use Payum\Core\GatewayFactory;
 use Payum\Core\GatewayInterface;
+use Payum\Core\Model\GatewayConfig;
+use Payum\Core\Registry\DynamicRegistry;
+use Payum\Core\Registry\SimpleRegistry;
+use Payum\Core\Storage\StorageInterface;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use stdClass;
@@ -134,5 +139,56 @@ final class ContainerAwareCoreGatewayFactoryTest extends TestCase
         $this->assertInstanceOf(GatewayInterface::class, $factory->create([
             'foo' => '',
         ]));
+    }
+
+    /**
+     * @group legacy
+     *
+     * @dataProvider provideReferences
+     */
+    public function testShouldKeepOptionsOfAStoredGatewayConfigLiteral(string $value): void
+    {
+        $container = new Container();
+        $container->setParameter('a_parameter', 'aValue');
+        $container->setParameter('app_parameter', 'appValue');
+        $container->set('a_service', new stdClass());
+
+        $coreFactory = new ContainerAwareCoreGatewayFactory();
+        $coreFactory->setContainer($container);
+
+        $actual = null;
+        $factory = new GatewayFactory([
+            'from_app' => '%app_parameter%',
+            'test' => static function (ArrayObject $config) use (&$actual): void {
+                $actual = [$config['an_option'], $config['from_app']];
+            },
+        ], $coreFactory);
+
+        $gatewayConfig = new GatewayConfig();
+        $gatewayConfig->setGatewayName('stored');
+        $gatewayConfig->setConfig([
+            'factory' => 'a_factory',
+            'an_option' => $value,
+            DynamicRegistry::STORED_OPTIONS => [],
+        ]);
+
+        $storage = $this->createMock(StorageInterface::class);
+        $storage->method('findBy')->willReturn([$gatewayConfig]);
+
+        (new DynamicRegistry($storage, new SimpleRegistry([], [], [
+            'a_factory' => $factory,
+        ])))->getGateway('stored');
+
+        $this->assertSame([$value, 'appValue'], $actual);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideReferences(): iterable
+    {
+        yield 'parameter' => ['%a_parameter%'];
+        yield 'service' => ['@a_service'];
+        yield 'static method' => [self::class . '::provideReferences'];
     }
 }

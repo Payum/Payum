@@ -4,6 +4,7 @@ namespace Payum\Core\Bridge\Symfony;
 
 use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\CoreGatewayFactory;
+use Payum\Core\Registry\DynamicRegistry;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use function trigger_deprecation;
 
@@ -23,8 +24,14 @@ class ContainerAwareCoreGatewayFactory extends CoreGatewayFactory
 
     protected function buildClosures(ArrayObject $config): void
     {
+        $storedOptions = $config[DynamicRegistry::STORED_OPTIONS] ?? [];
+
         foreach ($config as $name => $value) {
             if (! $value || ! is_string($value)) {
+                continue;
+            }
+
+            if (in_array($name, $storedOptions, true)) {
                 continue;
             }
 

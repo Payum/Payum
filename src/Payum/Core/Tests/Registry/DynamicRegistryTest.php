@@ -93,7 +93,9 @@ final class DynamicRegistryTest extends TestCase
         $gatewayFactoryMock
             ->expects($this->once())
             ->method('create')
-            ->with($config)
+            ->with($config + [
+                DynamicRegistry::STORED_OPTIONS => ['foo', 'bar'],
+            ])
             ->willReturn($gateway)
         ;
 
@@ -141,7 +143,9 @@ final class DynamicRegistryTest extends TestCase
         $gatewayFactoryMock
             ->expects($this->once())
             ->method('create')
-            ->with($config)
+            ->with($config + [
+                DynamicRegistry::STORED_OPTIONS => ['foo', 'bar'],
+            ])
             ->willReturn($gateway)
         ;
 
@@ -193,7 +197,9 @@ final class DynamicRegistryTest extends TestCase
         $gatewayFactoryMock
             ->expects($this->once())
             ->method('create')
-            ->with($config)
+            ->with($config + [
+                DynamicRegistry::STORED_OPTIONS => ['foo', 'bar'],
+            ])
             ->willReturn($gateway)
         ;
 
@@ -236,7 +242,9 @@ final class DynamicRegistryTest extends TestCase
         $gatewayFactoryMock
             ->expects($this->once())
             ->method('create')
-            ->with($config)
+            ->with($config + [
+                DynamicRegistry::STORED_OPTIONS => ['foo', 'bar'],
+            ])
             ->willReturn($gateway)
         ;
 

@@ -20,6 +20,12 @@ use Throwable;
 class DynamicRegistry implements RegistryInterface
 {
     /**
+     * The config key listing the options that come from a stored config. They are plain values, which a
+     * gateway factory must not resolve as references to services or parameters.
+     */
+    public const STORED_OPTIONS = 'payum.stored_options';
+
+    /**
      * @var GatewayInterface[]
      */
     private array $gateways = [];
@@ -178,6 +184,10 @@ class DynamicRegistry implements RegistryInterface
 
             $factory = $this->gatewayFactoryRegistry->getGatewayFactory($gatewayConfig->getFactoryName());
         }
+
+        // Whatever a stored config put under this key is overwritten.
+        unset($config[self::STORED_OPTIONS]);
+        $config[self::STORED_OPTIONS] = array_keys($config);
 
         return $factory->create($config);
     }
