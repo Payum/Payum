@@ -119,6 +119,9 @@ final class SubscriptionGatewayDocsTest extends TestCase
         $this->assertTrue($this->events[0]->isFirst);
         $this->assertInstanceOf(Payment::class, $this->events[0]->payment);
         $this->assertSame(PaymentStatus::Captured, $this->events[0]->payment->getStatus());
+        $this->assertSame([
+            'charge_id' => 'ch_1',
+        ], $this->events[0]->payment->getDetails());
     }
 
     public function testShouldUseThePlanReference(): void
@@ -217,6 +220,9 @@ final class SubscriptionGatewayDocsTest extends TestCase
         $this->assertInstanceOf(Payment::class, $renewal);
         $this->assertSame(PaymentStatus::Captured, $renewal->getStatus());
         $this->assertSame($subscription, $renewal->getSubscription());
+        $this->assertSame([
+            'charge_id' => 'ch_2',
+        ], $renewal->getDetails());
     }
 
     public function testAWebhookShouldMarkTheChargeThePspCallsFirst(): void
@@ -272,6 +278,7 @@ final class SubscriptionGatewayDocsTest extends TestCase
             'type' => $type,
             'data' => [
                 'id' => $invoiceId,
+                'charge_id' => 'ch_2',
                 'subscription' => 'sub_1',
                 'amount' => 1000,
                 'currency' => 'EUR',
@@ -366,6 +373,7 @@ final class DocsSubscriptionApi
             'current_period_end' => 1798000000,
             'latest_invoice' => [
                 'id' => 'in_1',
+                'charge_id' => 'ch_1',
                 'amount' => 1000,
                 'currency' => 'EUR',
             ],
@@ -496,6 +504,10 @@ final class DocsCreateSubscriptionHandler implements CreateSubscriptionHandlerIn
             $invoice['id'],
             new Money($invoice['amount'], new Currency($invoice['currency'])),
             PaymentStatus::Captured,
+            details: [
+                'charge_id' => $invoice['charge_id'],
+            ],
+            references: [$invoice['charge_id']],
         ));
     }
 }
@@ -574,6 +586,10 @@ final class DocsSubscriptionNotifyHandler implements NotifyHandlerInterface
                 $paid ? PaymentStatus::Captured : PaymentStatus::Failed,
                 failure: $paid ? null : new Failure(FailureReason::Declined, $invoice['decline_code']),
                 isFirst: 'subscription_create' === $invoice['billing_reason'],
+                details: [
+                    'charge_id' => $invoice['charge_id'],
+                ],
+                references: [$invoice['charge_id']],
             ));
     }
 }

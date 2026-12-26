@@ -242,15 +242,26 @@ final class StripeSubscriptions
             isFirst: Invoice::BILLING_REASON_SUBSCRIPTION_CREATE === ($invoice->billing_reason ?? null),
             failure: PaymentStatus::Failed === $status ? self::failure($intent) : null,
             periodEnd: self::date($periodEnd),
+            details: self::paymentDetails($invoice, $intent, $amount),
+            references: $intent instanceof PaymentIntent ? [$intent->id] : [],
         );
     }
 
+    /**
+     * The PaymentIntent that paid the invoice, or the one that is meant to while it is unpaid.
+     */
     public static function intent(Invoice $invoice): ?PaymentIntent
     {
         $found = null;
+        $isPaid = Invoice::STATUS_PAID === $invoice->status;
 
         foreach ($invoice->payments->data ?? [] as $payment) {
             $intent = $payment->payment->payment_intent ?? null;
+
+            // An invoice paid outside Stripe still lists the PaymentIntent that nobody paid.
+            if ($isPaid && PaymentIntent::STATUS_SUCCEEDED !== ($intent->status ?? null)) {
+                continue;
+            }
 
             if ($intent instanceof PaymentIntent && (null === $found || true === ($payment->is_default ?? false))) {
                 $found = $intent;
@@ -273,6 +284,23 @@ final class StripeSubscriptions
         }
 
         return StripePaymentMethod::details($method, is_string($subscription->customer) ? $subscription->customer : null);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function paymentDetails(Invoice $invoice, ?PaymentIntent $intent, int $amount): array
+    {
+        $details = new ArrayObject([
+            StripeState::INVOICE => $invoice->id,
+            StripeState::INTENT => null,
+        ]);
+
+        if ($intent instanceof PaymentIntent) {
+            StripeState::writeIntent($details, $intent, $amount, strtoupper($invoice->currency));
+        }
+
+        return $details->toUnsafeArray();
     }
 
     private static function failure(?PaymentIntent $intent): Failure

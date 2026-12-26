@@ -33,6 +33,11 @@ final class SyncHandler implements SyncHandlerInterface
             return $this->payments->withSavedMethod(SyncResult::synced(StripeState::status($state), $intentId), $context, $intent);
         }
 
+        if (null === $chargeId && null !== StripeState::invoiceId($state)) {
+            // The invoice was paid without a charge, so nothing at Stripe can change this payment any more.
+            return new SyncResult(null);
+        }
+
         if (null !== $chargeId) {
             $state->replace($this->api->retrieveCharge($chargeId)->toArray());
         }

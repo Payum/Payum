@@ -15,6 +15,7 @@ use Payum\Stripe\StripeFailure;
 use Payum\Stripe\StripeState;
 use Stripe\Exception\ApiErrorException;
 use Stripe\Refund;
+use function sprintf;
 
 final class RefundHandler implements RefundHandlerInterface
 {
@@ -30,7 +31,9 @@ final class RefundHandler implements RefundHandlerInterface
         $chargeId = StripeState::legacyChargeId($state);
 
         if (null === $intentId && null === $chargeId) {
-            throw new LogicException('There is nothing to refund: this payment has not been taken by Stripe.');
+            $invoiceId = StripeState::invoiceId($state);
+
+            throw new LogicException(null === $invoiceId ? 'There is nothing to refund: this payment has not been taken by Stripe.' : sprintf('There is nothing to refund: the invoice %s was paid without a Stripe charge, such as outside Stripe. Return the money the way it was paid.', $invoiceId));
         }
 
         $params = null === $intentId ? [

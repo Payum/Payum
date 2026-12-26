@@ -95,6 +95,11 @@ final class NotifyHandler implements NotifyHandlerInterface
             return NotifyResult::ignored();
         }
 
+        // The invoice's own events report whether a charge on a subscription went through.
+        if (null !== StripeState::invoiceId($state) && ! str_starts_with((string) $event->type, 'charge.refund') && ! str_starts_with((string) $event->type, 'charge.dispute.')) {
+            return NotifyResult::ignored();
+        }
+
         // Stripe does not deliver events in order, so the payment is read again instead of taken from the event.
         $intent = $this->api->retrieveIntent($event->reference);
         StripeState::writeIntent($state, $intent, $context->payment()->getTotalAmount(), $context->payment()->getCurrencyCode());
