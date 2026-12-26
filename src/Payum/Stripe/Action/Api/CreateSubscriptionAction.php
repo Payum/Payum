@@ -3,17 +3,14 @@
 namespace Payum\Stripe\Action\Api;
 
 use ArrayAccess;
-use Composer\InstalledVersions;
 use Payum\Core\Action\ActionInterface;
 use Payum\Core\ApiAwareInterface;
 use Payum\Core\ApiAwareTrait;
 use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\Exception\RequestNotSupportedException;
-use Payum\Stripe\Constants;
 use Payum\Stripe\Keys;
+use Payum\Stripe\LegacyApi;
 use Payum\Stripe\Request\Api\CreateSubscription;
-use Stripe\Exception\ApiErrorException;
-use Stripe\Stripe;
 use Stripe\Subscription;
 
 /**
@@ -53,23 +50,7 @@ class CreateSubscriptionAction implements ActionInterface, ApiAwareInterface
 
         $model = ArrayObject::ensureArrayObject($request->getModel());
 
-        try {
-            Stripe::setApiKey($this->api->getSecretKey());
-
-            if (class_exists(InstalledVersions::class)) {
-                Stripe::setAppInfo(
-                    Constants::PAYUM_STRIPE_APP_NAME,
-                    InstalledVersions::getVersion('stripe/stripe-php'),
-                    Constants::PAYUM_URL
-                );
-            }
-
-            $subscription = Subscription::create($model->toUnsafeArrayWithoutLocal());
-
-            $model->replace($subscription->toArray());
-        } catch (ApiErrorException $e) {
-            $model->replace($e->getJsonBody());
-        }
+        LegacyApi::send($this->api, $model, Subscription::create(...));
     }
 
     public function supports($request)

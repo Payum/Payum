@@ -76,6 +76,57 @@ number, holder, security code or expiry date to send.
 Never attach the card before a redirect. A card set on a payment is not saved, so it is lost when the
 customer leaves the page, and it must never be saved anywhere else to survive the trip.
 
+### Use Payum's card form
+
+If you do not have a card form yet, `Payum\Core\Template\CardForm` shows one and checks what the customer
+types in: the card number, the expiry date and the security code. Call `submit()` in the script that both
+shows the form and receives it:
+
+```php
+<?php
+// card.php
+
+use GuzzleHttp\Psr7\ServerRequest;
+use Payum\Core\Clock\SystemClock;
+use Payum\Core\Result\NextAction\RenderTemplate;
+use Payum\Core\Template\CardForm;
+
+require __DIR__.'/config.php';
+
+$card = (new CardForm(new SystemClock()))->submit(ServerRequest::fromGlobals());
+
+if ($card instanceof RenderTemplate) {
+    // Nothing was posted yet, or a field has to be corrected.
+    header('Cache-Control: no-store');
+    echo $payum->renderer()->render($card->template, $card->context);
+
+    return;
+}
+
+// $card is a CreditCard. Put it on the payment and capture it now, as above.
+```
+
+When a field is wrong the form comes back with a message next to it. The name and the expiry date are filled
+in again. The card number and the security code never are.
+
+To change how the form looks, override `@PayumCore/card_form.html.twig` as
+[Customize payment pages](payment-pages.md#override-a-gateway-template) shows. Keep the field names.
+
+A gateway still written for Payum 1.x that asks for a card with `ObtainCreditCard` can use the same form.
+Add core's action to that gateway:
+
+```php
+<?php
+
+use Payum\Core\Action\ObtainCreditCardAction;
+use Psr\Container\ContainerInterface;
+
+$builder->addGateway('acme', [
+    'factory' => 'acme',
+    'payum.action.obtain_credit_card' => static fn (ContainerInterface $container) => $container->get(ObtainCreditCardAction::class),
+]);
+```
+
 ## Store what you can show later
 
 Customers and support staff need to recognise a card without seeing it. Store the masked number, and the

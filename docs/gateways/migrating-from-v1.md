@@ -580,7 +580,7 @@ none of these: it gets the same information directly.
 | `RenderTemplate` | `Payum\Core\Template\RendererInterface` | a `RenderTemplate` next action |
 | `GetToken` | the token storage, by hash | `$context->token()` |
 | `GetCurrency` | ISO 4217, then the `Money\Currencies` service | a `Money\Currencies` constructor argument |
-| `ObtainCreditCard` | the framework integration, as in 1.x. Core does not answer it | |
+| `ObtainCreditCard` | the framework integration, as in 1.x, or `Payum\Core\Action\ObtainCreditCardAction` when the application adds it | `Payum\Core\Template\CardForm` |
 
 `GetHttpRequest::$request` holds the query parameters merged with the parsed body, as `$_REQUEST` did.
 Read `$query` when you mean the query string only.

@@ -198,7 +198,7 @@ all in `Payum\Core\Result\NextAction`:
 | `Redirect` | Redirect the customer to `url`, with `statusCode` (302 by default) and `headers`. |
 | `PostRedirect` | Send the customer to `url` by POST, with `fields` as the form fields. Usually rendered as a form that submits itself. |
 | `RenderTemplate` | Render the Twig template `template` with `context` and show it. `$payum->renderer()` does this with your layout. |
-| `Challenge` | The customer must pass a step-up check such as 3-D Secure at `url`, with `parameters` and the protocol `version`. The gateway's documentation says how to present it. |
+| `Challenge` | The customer must pass a step-up check such as 3-D Secure. Send them to `url`: by POST with `parameters` as the form fields when there are any, otherwise with a redirect. `version` is the protocol version, if the provider says. |
 | `Poll` | Nothing to show yet: the provider has not settled. Show a "we are checking" page or wait for a [notification](instant-payment-notification.md). `retryAfterSeconds` says when to look again, if the provider says. |
 
 Payum may add next action types in a minor release, for example for a new kind of customer step. Always
@@ -219,6 +219,7 @@ for example `respond.php`, and include it from `config.php`:
 // respond.php
 
 use Payum\Core\Payum;
+use Payum\Core\Result\NextAction\Challenge;
 use Payum\Core\Result\NextAction\Poll;
 use Payum\Core\Result\NextAction\PostRedirect;
 use Payum\Core\Result\NextAction\Redirect;
@@ -236,6 +237,11 @@ function respond(Payum $payum, Result $result, TokenInterface $token): void
         header('Location: '.($token->getAfterUrl() ?: '/'));
 
         return;
+    }
+
+    // A challenge is a redirect to the bank, or a form posted to it when it has parameters.
+    if ($next instanceof Challenge) {
+        $next = [] === $next->parameters ? new Redirect($next->url) : new PostRedirect($next->url, $next->parameters);
     }
 
     if ($next instanceof Redirect) {
@@ -278,8 +284,8 @@ function respond(Payum $payum, Result $result, TokenInterface $token): void
 
 When nothing is left to do, the function deletes the token, so the URL cannot run the operation again,
 and redirects to the token's after URL. A `Poll` page refreshes the same URL, which runs the command
-again until the provider has settled. `Challenge`, and any next action added in a later release, falls
-through to the exception. Add the handling your gateway's documentation describes.
+again until the provider has settled. Any next action added in a later release falls through to the
+exception.
 
 ## Capture a payment
 
@@ -323,8 +329,8 @@ $payum->capture()->send();
 
 `capture()` reads the token from the current request and checks that it was issued for this URL. It
 throws `Payum\Core\Exception\InvalidArgumentException` when the token is missing, unknown or already
-deleted, or was issued for another URL. It turns `Redirect`, `PostRedirect` and `RenderTemplate` into a
-Symfony `Response`, and redirects to the after URL once the capture has nothing left to ask. The same
+deleted, or was issued for another URL. It turns `Redirect`, `PostRedirect`, `Challenge` and `RenderTemplate`
+into a Symfony `Response`, and redirects to the after URL once the capture has nothing left to ask. The same
 script works for every gateway, and it runs once per step the customer goes through.
 
 In a framework controller, pass the Symfony HttpFoundation request you already have and return the
@@ -333,8 +339,8 @@ does not install for you.
 
 ### Run the capture yourself
 
-`capture()` throws a `LogicException` for a `Challenge` or a `Poll`, and it leaves the capture token in
-storage. If your gateway uses either next action, or you want the token deleted, run the command
+`capture()` throws a `LogicException` for a `Poll`, and it leaves the capture token in storage. If your
+gateway uses that next action, or you want the token deleted, run the command
 yourself and hand the result to `respond()`:
 
 ```php
@@ -373,6 +379,44 @@ With no amount, the command captures the payment's full total. A partial capture
 declares `Capability::PartialCapture`. Payum does not check this for you, so
 [check the gateway's capabilities](#check-what-a-gateway-supports) first. The gateway reports
 `PartiallyCaptured` when the provider took less than the total.
+
+### Charge a payment method you already have
+
+When the customer's browser hands the card straight to the provider, as Stripe.js does, your server
+receives a reference to it, such as `pm_1Nx…`. Pass it on the command:
+
+```php
+<?php
+// pay.php
+
+use GuzzleHttp\Psr7\ServerRequest;
+use Payum\Core\Command\CaptureCommand;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
+
+require __DIR__.'/config.php';
+
+$request = ServerRequest::fromGlobals();
+$token = $payum->getHttpRequestVerifier()->verify($request);
+$reference = $request->getParsedBody()['payment_method'] ?? null;
+
+$result = $payum->getGateway($token->getGatewayName())->execute(CaptureCommand::forToken(
+    $token,
+    paymentMethod: $reference ? new TokenizedMethod($reference) : null,
+));
+
+respond($payum, $result, $token);
+```
+
+`AuthorizeCommand` takes the same argument. A few things to know:
+
+- The method on the command goes before a stored method linked to the payment. When that stored method
+  has no reference yet, the gateway saves the one you passed.
+- Pass it once, in the request that received it. When the customer comes back from their bank the same
+  URL runs without it, and the gateway carries on with the payment it started.
+- Do not queue a command that carries one. The reference is left out when the command is serialized, and
+  masked when it is dumped, so it does not end up in a log or a message queue.
+- The gateway's documentation says whether it takes a reference and what it looks like. A gateway still
+  written for Payum 1.x cannot, and `LegacyGatewayAdapter` throws rather than charge something else.
 
 ## Show the outcome
 
@@ -578,7 +622,7 @@ retry of the same operation, and a provider that supports keys runs it only once
 operation, such as your refund's id, not a random one per attempt.
 
 Every named constructor of `CaptureCommand`, `AuthorizeCommand`, `RefundCommand`, `CancelCommand` and
-`PayoutCommand` takes the key as its last argument:
+`PayoutCommand` takes the key as `idempotencyKey`:
 
 ```php
 <?php

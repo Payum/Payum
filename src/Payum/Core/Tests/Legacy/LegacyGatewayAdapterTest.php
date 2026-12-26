@@ -11,6 +11,7 @@ use Payum\Core\Command\AuthorizeCommand;
 use Payum\Core\Command\CancelCommand;
 use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\NotifyCommand;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Command\PayoutCommand;
 use Payum\Core\Command\RefundCommand;
 use Payum\Core\Command\SyncCommand;
@@ -273,6 +274,16 @@ final class LegacyGatewayAdapterTest extends TestCase
 
         // Silently refunding everything instead of half is the failure this prevents.
         $gateway->execute(RefundCommand::forPayment($this->buildPayment(), 500));
+    }
+
+    public function testShouldRefuseToDropThePaymentMethod(): void
+    {
+        $gateway = $this->wrap();
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('a payment method');
+
+        $gateway->execute(CaptureCommand::forPayment($this->buildPayment(), paymentMethod: new TokenizedMethod('pm_1')));
     }
 
     public function testShouldNameEverythingACommandCarriesThatWouldBeLost(): void

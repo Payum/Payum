@@ -18,12 +18,26 @@ use Payum\Stripe\Action\StatusAction;
 use Payum\Stripe\Extension\CreateCustomerExtension;
 use Stripe\Stripe;
 
+/**
+ * @deprecated since 2.0, removed in 3.0. Register a StripeCheckoutConfig with PayumBuilder::registerGateway() instead.
+ */
 class StripeCheckoutGatewayFactory extends GatewayFactory
 {
     protected function populateConfig(ArrayObject $config): void
     {
+        // The other two factories only extend this one to share its configuration.
+        if (! $this instanceof StripeJsGatewayFactory && ! $this instanceof StripeDirectGatewayFactory) {
+            trigger_deprecation(
+                'payum/stripe',
+                '2.0.0',
+                '%s is deprecated and will be removed in 3.0. Register %s with PayumBuilder::registerGateway() instead.',
+                self::class,
+                StripeCheckoutConfig::class,
+            );
+        }
+
         if (! class_exists(Stripe::class)) {
-            throw new LogicException('You must install "stripe/stripe-php:~2.0|~3.0" library.');
+            throw new LogicException('You must install "stripe/stripe-php:^24.0" library.');
         }
 
         $config->defaults([

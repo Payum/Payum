@@ -102,10 +102,12 @@ All of them are in `Payum\Core\Result\NextAction`. A minor release may add more,
 `$result->next` needs a fallback for a type it does not know. See [Payment operations](../payment-operations.md#act-on-the-next-action).
 
 `Payum::capture()`, which most applications use for their capture script, turns `Redirect`,
-`PostRedirect` and `RenderTemplate` into a response, and sends the customer to the token's after URL
-when `next` is null. It throws a `LogicException` for `Challenge` and `Poll`, because neither has one
-obvious HTTP shape. If your gateway returns either, say so in its documentation: the application has
-to dispatch the command itself and act on the result. See [Payment operations](../payment-operations.md).
+`PostRedirect`, `Challenge` and `RenderTemplate` into a response, and sends the customer to the token's
+after URL when `next` is null. A `Challenge` is posted to its `url` when it has `parameters`, and is a
+redirect otherwise. Have the bank send the customer back to `$context->token()->getTargetUrl()`: the same
+command runs again there and finishes the payment. `capture()` throws a `LogicException` for `Poll`,
+because it has no one obvious HTTP shape. If your gateway returns it, say so in its documentation: the
+application has to dispatch the command itself and act on the result. See [Payment operations](../payment-operations.md).
 
 ## Status
 

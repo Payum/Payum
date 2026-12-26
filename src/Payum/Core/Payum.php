@@ -24,6 +24,7 @@ use Payum\Core\Request\GetHumanStatus;
 use Payum\Core\Request\Notify;
 use Payum\Core\Result\Acknowledgement;
 use Payum\Core\Result\NextAction;
+use Payum\Core\Result\NextAction\Challenge;
 use Payum\Core\Result\NextAction\PostRedirect;
 use Payum\Core\Result\NextAction\Redirect;
 use Payum\Core\Result\NextAction\RenderTemplate;
@@ -382,8 +383,12 @@ class Payum implements RegistryInterface
             return new RedirectResponse($next->url, $next->statusCode, $next->headers);
         }
 
-        if ($next instanceof PostRedirect) {
-            $reply = new HttpPostRedirect($next->url, $next->fields);
+        if ($next instanceof Challenge && [] === $next->parameters) {
+            return new RedirectResponse($next->url);
+        }
+
+        if ($next instanceof PostRedirect || $next instanceof Challenge) {
+            $reply = new HttpPostRedirect($next->url, $next instanceof Challenge ? $next->parameters : $next->fields);
 
             return new Response($reply->getContent(), $reply->getStatusCode(), $reply->getHeaders());
         }
@@ -393,11 +398,12 @@ class Payum implements RegistryInterface
         }
 
         throw new LogicException(sprintf(
-            '%s cannot turn %s into a response; it handles %s, %s and %s. Execute the command yourself and act on the result.',
+            '%s cannot turn %s into a response; it handles %s, %s, %s and %s. Execute the command yourself and act on the result.',
             __METHOD__,
             $next::class,
             Redirect::class,
             PostRedirect::class,
+            Challenge::class,
             RenderTemplate::class,
         ));
     }

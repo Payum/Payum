@@ -148,7 +148,9 @@
     too. A ported action names its template by returning a
     `Payum\Core\Result\NextAction\RenderTemplate` result, which the same renderer resolves.
   * A handler is given its token on `Context::token()` rather than dispatching `GetToken`.
-  * `ObtainCreditCard` is unchanged: it stays with the framework integration for 2.0.
+  * `ObtainCreditCard` is unchanged: it stays with the framework integration for 2.0. An application without
+    one can add `Payum\Core\Action\ObtainCreditCardAction` to a gateway, which shows
+    [Payum's card form](docs/working-with-sensitive-information.md#use-payums-card-form).
 * The current time is read through a PSR-20 clock. `Psr\Clock\ClockInterface` is registered in the global
   container as a `Payum\Core\Clock\SystemClock`; register any other implementation with
   `PayumBuilder::addGlobalService(ClockInterface::class, $clock)` — or from your own global container — and
@@ -173,6 +175,41 @@
   `PartiallyCaptured`, `PartiallyRefunded`, `Disputed` and `ChargedBack`. A 1.x `GetHumanStatus` answered
   from a recorded status reads the partial ones as captured and refunded, and `Disputed` and `ChargedBack`
   as unknown. Write any `match` over `PaymentStatus` with a `default` arm, because the set can grow.
+* The `stripe_direct` factory is registered by `PayumBuilder`, so `addGateway()` takes `'factory' =>
+  'stripe_direct'` without `addGatewayFactory()`. It also turns the card a customer types in into a token,
+  which 1.x failed to do. If you registered `CreateTokenForCreditCardAction` yourself to work around that,
+  remove it.
+* `Payum\Stripe\StripeDirectGatewayFactory` is deprecated and removed in 3.0. Register the gateway with a
+  config object. Payments the old factory made can still be refunded and synced, and are never charged again.
+
+  ```php
+  // Before
+  $builder->addGateway('stripe', [
+      'factory' => 'stripe_direct',
+      'publishable_key' => 'pk_…',
+      'secret_key' => 'sk_…',
+  ]);
+
+  // After
+  $builder->registerGateway('stripe', new StripeDirectConfig(
+      publishableKey: 'pk_…',
+      secretKey: 'sk_…',
+      webhookSecret: 'whsec_…',
+  ));
+  ```
+
+  | 1.x option | `StripeDirectConfig` |
+  | --- | --- |
+  | `publishable_key` | `publishableKey` |
+  | `secret_key` | `secretKey` |
+  | none | `webhookSecret`, optional: the signing secret of your webhook endpoint |
+  | none | `cardForm`, optional: `true` shows Payum's card form when there is nothing to charge. See [Raw capture](docs/stripe/raw-capture.md) first |
+
+  * The new gateway charges through PaymentIntents, so a card can need 3-D Secure. The customer comes back
+    to the capture URL, which `Payum::capture()` handles.
+  * A `CreditCard` that carries only a token, which 1.x used for a Stripe customer id, is not charged. Link
+    the payment to a [stored payment method](docs/stored-payment-methods.md) instead.
+  * Capture a payment that 1.x authorized but did not capture in the Stripe Dashboard, then sync it.
 * Tokens are minted for a purpose: `Payum\Core\Security\TokenIssuerInterface::create(TokenPurpose $purpose,
   string $gatewayName, ?object $subject = null, ?string $afterPath = null, array $afterParameters = [],
   ?string $finalPath = null, array $finalParameters = [])`, with `Payum\Core\Security\TokenPurpose` naming
@@ -222,6 +259,61 @@
   * implement `Payum\Core\Model\CustomerInterface` on your own customer class, such as a `User` entity.
     A getter may then return it (`getCustomer(): ?User`), but a setter must still accept
     `?CustomerInterface`.
+* [stripe] `Payum\Stripe\StripeJsGatewayFactory` is deprecated and removed in 3.0. Register a
+  `Payum\Stripe\StripeJsConfig` instead:
+
+  ```php
+  // before
+  $builder->addGateway('stripe_js', [
+      'factory' => 'stripe_js',
+      'publishable_key' => $publishableKey,
+      'secret_key' => $secretKey,
+  ]);
+
+  // after
+  $builder->registerGateway('stripe_js', new StripeJsConfig($publishableKey, $secretKey, $webhookSecret));
+  ```
+
+  * `publishable_key` becomes `publishableKey` and `secret_key` becomes `secretKey`. `webhookSecret` is new:
+    the signing secret of the webhook you add in the Stripe Dashboard.
+  * The page is a new template, `@PayumStripe/payment_element.html.twig`. An override of
+    `obtain_js_token.html.twig` is not used by the new gateway, and neither is `payum.template.obtain_token`.
+  * Payments hold a PaymentIntent under `payment_intent` in their details instead of a charge. Payments the
+    factory completed keep their status and can be refunded. Capture payments it only authorized before you
+    switch.
+  * Replace `local.save_card` and `local.customer.plan` in the details with a `StoredPaymentMethod` and a
+    `Subscription`. See `docs/stripe/store-card-and-use-later.md` and `docs/stripe/subscription-billing.md`.
+* `Payum\Stripe\StripeCheckoutGatewayFactory` is deprecated and removed in 3.0. Register the 2.x gateway instead,
+  under the same name:
+
+  ```php
+  // before
+  $builder->addGateway('stripe', [
+      'factory' => 'stripe_checkout',
+      'publishable_key' => $publishableKey,
+      'secret_key' => $secretKey,
+  ]);
+
+  // after
+  $builder->registerGateway('stripe', new StripeCheckoutConfig($publishableKey, $secretKey, $webhookSecret));
+  ```
+
+  | Factory option | `StripeCheckoutConfig` argument |
+  | :--- | :--- |
+  | `publishable_key` | `publishableKey` |
+  | `secret_key` | `secretKey` |
+  | none | `webhookSecret`, optional, needed to receive webhooks |
+  | `payum.template.obtain_token` | none, the customer pays on a page Stripe hosts |
+
+  * The customer leaves your site to pay and comes back to the capture URL. Send it to the browser as you do for
+    any gateway that redirects.
+  * The details of a new payment hold `checkout_session` and `payment_intent` in place of the fields of a Stripe
+    charge. Read the payment's status rather than its details.
+  * Payments made by the factory's gateway keep their status and can be refunded, and are never charged again.
+  * The gateway takes payment models only. A `Capture` with a plain details array, as in 1.x custom purchases,
+    still needs the factory.
+  * `payum.action.*` options and a `Convert` action of your own do nothing on the new gateway. `local.save_card`
+    and a credit card token are replaced by [stored payment methods](docs/stored-payment-methods.md).
 
 ## 1.5.0
 

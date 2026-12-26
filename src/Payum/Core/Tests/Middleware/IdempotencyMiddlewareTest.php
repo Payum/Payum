@@ -7,6 +7,7 @@ namespace Payum\Core\Tests\Middleware;
 use Money\Money;
 use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\CommandInterface;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Command\RefundCommand;
 use Payum\Core\Command\SyncCommand;
 use Payum\Core\Event\IdempotentResultReplayed;
@@ -124,6 +125,18 @@ final class IdempotencyMiddlewareTest extends TestCase
         $this->expectExceptionMessage('order-1');
 
         $this->dispatch(CaptureCommand::forToken($this->token, 500, 'order-1'), static fn (): Result => CaptureResult::captured('ch_2'));
+    }
+
+    public function testShouldRefuseAKeyReusedForADifferentPaymentMethod(): void
+    {
+        $command = fn (string $reference): CaptureCommand => CaptureCommand::forToken($this->token, idempotencyKey: 'order-1', paymentMethod: new TokenizedMethod($reference));
+
+        $this->dispatch($command('pm_1'), static fn (): Result => CaptureResult::captured('ch_1'));
+        $this->assertSame('ch_1', $this->dispatch($command('pm_1'), static fn (): Result => CaptureResult::captured('ch_2'))->transactionId);
+
+        $this->expectException(IdempotencyKeyReusedException::class);
+
+        $this->dispatch($command('pm_2'), static fn (): Result => CaptureResult::captured('ch_3'));
     }
 
     public function testShouldRefuseAKeyReusedForADifferentOperation(): void

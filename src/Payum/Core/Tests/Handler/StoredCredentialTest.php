@@ -9,6 +9,7 @@ use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\ChargeReason;
 use Payum\Core\Command\CommandInterface;
 use Payum\Core\Command\Initiator;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Command\SavePaymentMethodCommand;
 use Payum\Core\Command\SyncCommand;
 use Payum\Core\Gateway as Executor;
@@ -78,6 +79,22 @@ final class StoredCredentialTest extends TestCase
         $payment->setStatus(PaymentStatus::Authorized);
 
         $this->assertNull($this->build(CaptureCommand::forPayment($payment), $payment)->storedCredential());
+    }
+
+    public function testAMethodGivenWithTheCommandComesFromTheCustomer(): void
+    {
+        $command = CaptureCommand::forPayment(new Payment(), paymentMethod: new TokenizedMethod('pm_new'));
+        $credential = $this->contextFor($command, null, null)->storedCredential();
+
+        $this->assertTrue($credential?->isFirst);
+        $this->assertSame(Initiator::Customer, $credential->initiator);
+    }
+
+    public function testChargingAnotherMethodThanTheStoredOneIsNoStoredCredentialCharge(): void
+    {
+        $command = AuthorizeCommand::forPayment(new Payment(), paymentMethod: new TokenizedMethod('pm_new'));
+
+        $this->assertNull($this->contextFor($command, null, 'pm_1')->storedCredential());
     }
 
     public function testTheReasonDefaultsToUnscheduled(): void

@@ -6,7 +6,10 @@ namespace Payum\Stripe\Tests;
 
 use Payum\Core\Exception\LogicException;
 use Payum\Core\Tests\AbstractGatewayFactoryTest;
+use Payum\Stripe\StripeCheckoutConfig;
 use Payum\Stripe\StripeCheckoutGatewayFactory;
+use Payum\Stripe\StripeDirectGatewayFactory;
+use Payum\Stripe\StripeJsGatewayFactory;
 
 final class StripeCheckoutGatewayFactoryTest extends AbstractGatewayFactoryTest
 {
@@ -79,6 +82,42 @@ final class StripeCheckoutGatewayFactoryTest extends AbstractGatewayFactoryTest
         $this->assertArrayHasKey('PayumStripe', $config['payum.paths']);
         $this->assertStringEndsWith('Resources/views', $config['payum.paths']['PayumStripe']);
         $this->assertFileExists($config['payum.paths']['PayumStripe']);
+    }
+
+    /**
+     * @dataProvider provideFactories
+     *
+     * @param class-string<StripeCheckoutGatewayFactory> $factory
+     */
+    public function testShouldNameItsReplacementOnlyWhenItIsTheFactoryInUse(string $factory, int $expected): void
+    {
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        }, E_USER_DEPRECATED);
+
+        try {
+            (new $factory())->createConfig();
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertCount($expected, array_filter(
+            $messages,
+            static fn (string $message): bool => str_contains($message, StripeCheckoutConfig::class),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{class-string<StripeCheckoutGatewayFactory>, int}>
+     */
+    public static function provideFactories(): iterable
+    {
+        yield 'Checkout' => [StripeCheckoutGatewayFactory::class, 1];
+        yield 'Stripe.js' => [StripeJsGatewayFactory::class, 0];
+        yield 'Direct' => [StripeDirectGatewayFactory::class, 0];
     }
 
     protected function getGatewayFactoryClass(): string

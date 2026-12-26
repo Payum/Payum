@@ -23,7 +23,7 @@ Payum 2.x needs:
 | Doctrine MongoDB ODM with `ext-mongodb` 2 | ODM 2.11 or later |
 | `php-di/php-di` | 7 |
 | `psr/container` | 2 |
-| `stripe/stripe-php`, for the Stripe gateways | 7.3 or later |
+| `stripe/stripe-php`, for the Stripe gateways | 24 |
 
 `payum/core` now also requires `moneyphp/money`, which needs the `bcmath` extension, and the PSR clock
 and event dispatcher interfaces.

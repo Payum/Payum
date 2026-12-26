@@ -25,14 +25,12 @@ class CreateTokenForCreditCardAction implements ActionInterface, GatewayAwareInt
         $card = $request->getModel();
 
         $token = ArrayObject::ensureArrayObject($request->getToken());
-        $token['object'] = 'card';
-        $token['number'] = SensitiveValue::ensureSensitive($card->getNumber());
-        $token['exp_month'] = SensitiveValue::ensureSensitive($card->getExpireAt()->format('m'));
-        $token['exp_year'] = SensitiveValue::ensureSensitive($card->getExpireAt()->format('Y'));
-
-        if ($card->getSecurityCode()) {
-            $token['cvc'] = SensitiveValue::ensureSensitive($card->getSecurityCode());
-        }
+        $token['card'] = SensitiveValue::ensureSensitive(array_filter([
+            'number' => $card->getNumber(),
+            'exp_month' => $card->getExpireAt()->format('m'),
+            'exp_year' => $card->getExpireAt()->format('Y'),
+            'cvc' => $card->getSecurityCode(),
+        ]));
 
         $this->gateway->execute(new CreateToken($token));
 

@@ -20,8 +20,9 @@
         }
     ],
     "require": {
+        "php": "^8.1",
         "payum/core": "2.0.x-dev",
-        "stripe/stripe-php": "^7.3"
+        "stripe/stripe-php": "^24.0"
     },
     "require-dev": {
         "symfony/phpunit-bridge": "^8.1",

@@ -11,6 +11,7 @@ use Payum\Core\Command\CancelCommand;
 use Payum\Core\Command\CaptureCommand;
 use Payum\Core\Command\CommandInterface;
 use Payum\Core\Command\HasAmount;
+use Payum\Core\Command\PaymentMethod\TokenizedMethod;
 use Payum\Core\Command\RefundCommand;
 use Payum\Core\Event\IdempotentResultReplayed;
 use Payum\Core\Event\NullEventDispatcher;
@@ -112,12 +113,30 @@ final class IdempotencyMiddleware implements MiddlewareInterface, HasPriority
             $command::class,
             $subject,
             match (true) {
-                $command instanceof CaptureCommand, $command instanceof AuthorizeCommand => [$command->amount, self::currencyGivenTo($command)],
+                $command instanceof CaptureCommand, $command instanceof AuthorizeCommand => [
+                    $command->amount,
+                    self::currencyGivenTo($command),
+                    ...self::methodGivenTo($command),
+                ],
                 $command instanceof RefundCommand => [$command->amount, self::currencyGivenTo($command), $command->reason],
                 $command instanceof CancelCommand => $command->reason,
                 default => null,
             },
         ]));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function methodGivenTo(CaptureCommand|AuthorizeCommand $command): array
+    {
+        $method = $command->paymentMethod;
+
+        return match (true) {
+            null === $method => [],
+            $method instanceof TokenizedMethod => [$method::class, $method->reference()],
+            default => [$method::class],
+        };
     }
 
     /**

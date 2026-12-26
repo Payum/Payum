@@ -174,7 +174,8 @@ final class LegacyGatewayAdapter implements GatewayInterface
 
     /**
      * 1.x requests carry intent and nothing else. Silently dropping an amount would refund everything
-     * instead of half; silently dropping an idempotency key would let a retry charge twice.
+     * instead of half; silently dropping an idempotency key would let a retry charge twice; silently
+     * dropping a payment method would charge something else.
      *
      * @param CommandInterface<Result> $command
      */
@@ -184,6 +185,7 @@ final class LegacyGatewayAdapter implements GatewayInterface
             $command instanceof CaptureCommand, $command instanceof AuthorizeCommand => [
                 'an amount' => $command->amount,
                 'an idempotency key' => $command->idempotencyKey,
+                'a payment method' => $command->paymentMethod,
             ],
             $command instanceof RefundCommand => [
                 'an amount' => $command->amount,
