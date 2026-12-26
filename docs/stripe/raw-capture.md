@@ -64,8 +64,18 @@ When the card needs 3-D Secure, `respond()` sends the customer to their bank. Th
 
 ## Let Payum show the card form
 
-If neither the command nor the payment brings a card, `respond()` shows Payum's card form on `capture.php` and
-charges what the customer types in. All you need is the token:
+Payum can also ask the customer for the card. Turn its card form on in `config.php`:
+
+```php
+    ->registerGateway('stripe', new StripeDirectConfig(
+        publishableKey: 'pk_test_…',
+        secretKey: 'sk_test_…',
+        cardForm: true,
+    ))
+```
+
+When neither the command nor the payment brings a card, `respond()` now shows the form on `capture.php` and the
+gateway charges what the customer types in. All you need is the token:
 
 ```php
 <?php

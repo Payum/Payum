@@ -47,6 +47,7 @@ $payum = (new PayumBuilder())
 | `publishableKey` | The key the browser uses, `pk_…`. |
 | `secretKey` | The key your server uses, `sk_…`. Keep it out of your code repository. |
 | `webhookSecret` | The signing secret of your webhook endpoint, `whsec_…`. Leave it out until you [receive webhooks](#receive-webhooks). |
+| `cardForm` | `true` shows Payum's own card form when there is nothing to charge. Off by default, because it sends card numbers to your server. Read [Raw capture](raw-capture.md) before you turn it on. |
 
 Then copy the `respond()` function from [Payment operations](../payment-operations.md#act-on-the-next-action) into
 `config.php`. The scripts below use it.
@@ -128,10 +129,9 @@ respond($payum, $result, $token);
 ```
 
 {% hint style="warning" %}
-When there is no reference and no saved card, the gateway asks for one with Payum's own card form, which sends
-the card number to your server. That happens when a customer opens the capture URL again after a declined
-payment. If you do not want that, send them back to your own card page whenever
-`$result->next instanceof \Payum\Core\Result\NextAction\RenderTemplate`, before you call `respond()`.
+The first capture needs a reference or a saved card. Without one the gateway throws a
+`Payum\Core\Exception\LogicException`, for example when a customer opens the capture URL before they entered a
+card. Catch it and send them to your card page.
 {% endhint %}
 
 `done.php` is the same as in [Get started](../get-it-started.md).

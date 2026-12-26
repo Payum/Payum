@@ -86,6 +86,8 @@ final class StripeDirectGatewayTest extends TestCase
      */
     private array $server;
 
+    private bool $cardForm = false;
+
     protected function setUp(): void
     {
         $this->server = $_SERVER;
@@ -286,6 +288,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldAskForAMethodAgainWhenStripeTakesTheOldOneOnlyOnce(): void
     {
+        $this->turnTheCardFormOn();
         [$payment, $token] = $this->challengedPayment();
         $payment->setTotalAmount(5000);
         $this->storage()->update($payment);
@@ -389,6 +392,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldUseTheSameIntentForAnotherCardAfterADecline(): void
     {
+        $this->turnTheCardFormOn();
         $payment = $this->payment();
         $token = $this->payum->prepare('stripe', $payment, 'done.php');
         $this->stripe->willStart()->willDecline('card_declined');
@@ -449,6 +453,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldRecoverWhenTheAnswerToTheCancelIsLost(): void
     {
+        $this->turnTheCardFormOn();
         [$payment, $token] = $this->challengedPayment();
         $this->stripe->willAnswer($this->challenge())->willHangUp();
         $this->executeInANewRequest(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_2')), ApiConnectionException::class);
@@ -607,6 +612,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldChargeTheCardTheCustomerTypesIn(): void
     {
+        $this->turnTheCardFormOn();
         $payment = $this->payment();
         $token = $this->payum->prepare('stripe', $payment, 'done.php');
 
@@ -637,8 +643,39 @@ final class StripeDirectGatewayTest extends TestCase
         $this->assertSame(PaymentStatus::Captured, $this->reload($payment)->getStatus());
     }
 
+    public function testShouldNotTakeACardNumberUnlessTheFormIsTurnedOn(): void
+    {
+        $token = $this->payum->prepare('stripe', $this->payment(), 'done.php');
+        $this->post();
+
+        try {
+            $this->gateway()->execute(CaptureCommand::forToken($token));
+            $this->fail('A posted card should not be read.');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('no payment method to charge', $e->getMessage());
+            $this->assertSame([], $this->stripe->sent);
+        }
+    }
+
+    public function testShouldReportTheFailureAgainWithoutTheForm(): void
+    {
+        $payment = $this->payment();
+        $token = $this->payum->prepare('stripe', $payment, 'done.php');
+        $this->stripe->willStart()->willDecline('card_declined');
+        $this->executeInANewRequest(CaptureCommand::forToken($token, paymentMethod: new TokenizedMethod('pm_1')));
+        $sent = count($this->stripe->sent);
+
+        $this->stripe->willAnswer($this->failedChallenge());
+        $result = $this->gateway()->execute(CaptureCommand::forToken($token));
+
+        $this->assertSame(FailureReason::AuthenticationRequired, $result->failure?->reason);
+        $this->assertNull($result->next);
+        $this->assertCount($sent + 1, $this->stripe->sent);
+    }
+
     public function testShouldNotStartAgainWhenTheFormIsSentTwice(): void
     {
+        $this->turnTheCardFormOn();
         $token = $this->payum->prepare('stripe', $this->payment(), 'done.php');
         $this->stripe->willAnswer($this->paymentMethod())->willCharge($this->challenge())->willAnswer($this->challenge());
         $this->post();
@@ -652,6 +689,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldAuthorizeTheCardTheCustomerTypesIn(): void
     {
+        $this->turnTheCardFormOn();
         $payment = $this->payment();
         $this->storage()->update($payment);
         $token = $this->payum->getTokenIssuer()->create(TokenPurpose::Authorize, 'stripe', $payment, 'done.php');
@@ -739,6 +777,7 @@ final class StripeDirectGatewayTest extends TestCase
 
     public function testShouldReportAFailed3dSecureAndTakeAnotherMethod(): void
     {
+        $this->turnTheCardFormOn();
         $this->stripe->willCharge($this->challenge())->willAnswer($this->failedChallenge());
         $this->stripe->willAnswer($this->failedChallenge())->willAnswer($this->failedChallenge());
         $this->stripe->willCharge(FakeStripe::intent('succeeded'));
@@ -1248,6 +1287,12 @@ final class StripeDirectGatewayTest extends TestCase
         ]);
     }
 
+    private function turnTheCardFormOn(): void
+    {
+        $this->cardForm = true;
+        $this->payum = $this->build(new ServerRequest('GET', 'https://shop.example.com/capture.php'));
+    }
+
     /**
      * @return Payum<object>
      */
@@ -1257,7 +1302,7 @@ final class StripeDirectGatewayTest extends TestCase
             ->addDefaultStorages()
             ->addGlobalService(ServerRequestInterface::class, $request)
             ->addStorage(Payment::class, $this->storage())
-            ->registerGateway('stripe', new StripeDirectConfig('pk_test_1', 'sk_test_1'))
+            ->registerGateway('stripe', new StripeDirectConfig('pk_test_1', 'sk_test_1', cardForm: $this->cardForm))
             ->getPayum();
     }
 

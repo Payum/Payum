@@ -30,7 +30,7 @@ use function substr;
 /**
  * Brings the PaymentIntent of a payment as far as it goes, starting it with the first payment method there is:
  * the command's, the stored one the payment is linked to, the payment's own card, then the one the customer types
- * into the card form.
+ * into the card form when the config turns it on.
  */
 final class StripeDirectCharge
 {
@@ -38,6 +38,7 @@ final class StripeDirectCharge
         private readonly StripeApi $api,
         private readonly StripePayments $payments,
         private readonly CardForm $form,
+        private readonly StripeDirectConfig $config,
     ) {
     }
 
@@ -197,8 +198,8 @@ final class StripeDirectCharge
     }
 
     /**
-     * The payment's own card, or what the customer did with the form. Null when there is another method, or no page
-     * to show the form on.
+     * The payment's own card, or what the customer did with the form. Null when there is another method, or no form
+     * to show.
      */
     private function card(CaptureCommand|AuthorizeCommand $command, Context $context): CreditCardInterface|RenderTemplate|null
     {
@@ -212,7 +213,7 @@ final class StripeDirectCharge
             return $card;
         }
 
-        return $context->token() instanceof TokenInterface ? $this->form->submit($context->httpRequest()) : null;
+        return $this->config->cardForm && $context->token() instanceof TokenInterface ? $this->form->submit($context->httpRequest()) : null;
     }
 
     /**

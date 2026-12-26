@@ -203,6 +203,7 @@
   | `publishable_key` | `publishableKey` |
   | `secret_key` | `secretKey` |
   | none | `webhookSecret`, optional: the signing secret of your webhook endpoint |
+  | none | `cardForm`, optional: `true` shows Payum's card form when there is nothing to charge. See [Raw capture](docs/stripe/raw-capture.md) first |
 
   * The new gateway charges through PaymentIntents, so a card can need 3-D Secure. The customer comes back
     to the capture URL, which `Payum::capture()` handles.
