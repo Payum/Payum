@@ -123,6 +123,7 @@ some have not been updated for a long time:
 * [ilcleme/payum-tinkl](https://github.com/ilCleme/payum-tinkl)
 * [mrcmorales/payum-redsys](https://github.com/mrcmorales/payum-redsys)
 * [antqa/payum-perfectmoney](https://github.com/antqa/payum-perfectmoney)
+* [Nano (XNO) (dhyabi2/payum-nano)](https://github.com/dhyabi2/payum-nano)
 
 To add your gateway to this list, open a pull request against this page in the
 [Payum repository](https://github.com/Payum/Payum).
