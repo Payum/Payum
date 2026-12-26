@@ -7,6 +7,9 @@ jobs:
   phpstan:
     name: PHPStan
     runs-on: ubuntu-latest
+    env:
+      # Composer refuses versions with a security advisory, and laminas/laminas-db has no patched one for PHP 8.1.
+      COMPOSER_NO_SECURITY_BLOCKING: '1'
 
     steps:
       - name: Checkout

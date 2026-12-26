@@ -16,6 +16,9 @@ jobs:
   unit-test:
     name: Unit ( PHP ${{ matrix.php }} )
     runs-on: ubuntu-latest
+    env:
+      # Composer refuses versions with a security advisory, and laminas/laminas-db has no patched one for PHP 8.1.
+      COMPOSER_NO_SECURITY_BLOCKING: ${{ matrix.php == '8.1' && '1' || '0' }}
 
     strategy:
       fail-fast: false
@@ -42,6 +45,9 @@ jobs:
   bc:
     name: BC with 1.x
     runs-on: ubuntu-latest
+    env:
+      # Composer refuses versions with a security advisory, and laminas/laminas-db has no patched one for PHP 8.1.
+      COMPOSER_NO_SECURITY_BLOCKING: '1'
 
     steps:
       - name: Checkout
@@ -64,6 +70,9 @@ jobs:
   lowest:
     name: Unit ( PHP ${{ matrix.php }} + Lowest )
     runs-on: ubuntu-latest
+    env:
+      # Composer refuses versions with a security advisory, and laminas/laminas-db has no patched one for PHP 8.1.
+      COMPOSER_NO_SECURITY_BLOCKING: ${{ matrix.php == '8.1' && '1' || '0' }}
 
     strategy:
       fail-fast: false
@@ -158,6 +167,9 @@ jobs:
   mongodb:
     name: Unit ( PHP ${{ matrix.php }} + MongoDB ${{ matrix.mongodb }} + ext-mongodb ${{ matrix.driver }}.x )
     runs-on: ubuntu-latest
+    env:
+      # Composer refuses versions with a security advisory, and laminas/laminas-db has no patched one for PHP 8.1.
+      COMPOSER_NO_SECURITY_BLOCKING: ${{ matrix.php == '8.1' && '1' || '0' }}
 
     strategy:
       fail-fast: false
