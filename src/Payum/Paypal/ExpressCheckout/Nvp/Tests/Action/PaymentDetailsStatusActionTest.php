@@ -382,4 +382,32 @@ final class PaymentDetailsStatusActionTest extends TestCase
 
         $this->assertTrue($request->isCanceled());
     }
+
+    /**
+     * PayPal answers are parsed with parse_str(), so codes and amounts are strings.
+     */
+    public function testShouldMarkCanceledIfNotAuthorizedErrorCodeIsString(): void
+    {
+        $action = new PaymentDetailsStatusAction();
+
+        $action->execute($request = new GetHumanStatus([
+            'L_ERRORCODE0' => '10485',
+        ]));
+
+        $this->assertTrue($request->isCanceled());
+    }
+
+    public function testShouldMarkCapturedIfCreateAgreementRequestAndZeroAmountIsString(): void
+    {
+        $action = new PaymentDetailsStatusAction();
+
+        $action->execute($request = new GetHumanStatus([
+            'PAYMENTREQUEST_0_AMT' => '0.00',
+            'PAYERID' => 'thePayerId',
+            'CHECKOUTSTATUS' => Api::CHECKOUTSTATUS_PAYMENT_ACTION_NOT_INITIATED,
+            'L_BILLINGTYPE0' => Api::BILLINGTYPE_RECURRING_PAYMENTS,
+        ]));
+
+        $this->assertTrue($request->isCaptured());
+    }
 }

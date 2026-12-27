@@ -123,4 +123,32 @@ final class StatusActionTest extends GenericActionTest
 
         $this->assertTrue($status->isUnknown());
     }
+
+    /**
+     * Payflow answers are parsed with parse_str(), so RESULT is a string.
+     */
+    public function testShouldMarkCapturedIfResultSuccessIsString(): void
+    {
+        $action = new StatusAction();
+
+        $action->execute($status = new GetHumanStatus([
+            'TRXTYPE' => Api::TRXTYPE_SALE,
+            'RESULT' => '0',
+        ]));
+
+        $this->assertTrue($status->isCaptured());
+    }
+
+    public function testShouldMarkRefundedIfResultSuccessIsString(): void
+    {
+        $action = new StatusAction();
+
+        $action->execute($status = new GetHumanStatus([
+            'TRXTYPE' => Api::TRXTYPE_CREDIT,
+            'ORIGID' => 'aTransactionId',
+            'RESULT' => '0',
+        ]));
+
+        $this->assertTrue($status->isRefunded());
+    }
 }

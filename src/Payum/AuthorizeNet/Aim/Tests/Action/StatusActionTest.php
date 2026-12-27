@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Payum\AuthorizeNet\Aim\Tests\Action;
 
 use AuthorizeNetAIM_Response;
+use Iterator;
 use Payum\AuthorizeNet\Aim\Action\StatusAction;
 use Payum\Core\Bridge\Spl\ArrayObject;
 use Payum\Core\Request\GetBinaryStatus;
@@ -109,6 +110,29 @@ final class StatusActionTest extends GenericActionTest
         $action->execute($request);
 
         $this->assertTrue($request->isCanceled());
+    }
+
+    public static function provideResponseCodes(): Iterator
+    {
+        yield 'approved' => ['1', 'captured'];
+        yield 'declined' => ['2', 'canceled'];
+        yield 'error' => ['3', 'failed'];
+        yield 'held for review' => ['4', 'pending'];
+    }
+
+    /**
+     * @dataProvider provideResponseCodes
+     */
+    public function testShouldReadResponseCodeOfSdkResponse(string $responseCode, string $expected): void
+    {
+        $fields = array_fill(0, 68, '');
+        $fields[0] = $responseCode;
+
+        $response = new AuthorizeNetAIM_Response('|' . implode('|,|', $fields) . '|', ',', '|', []);
+
+        (new StatusAction())->execute($request = new GetHumanStatus(get_object_vars($response)));
+
+        $this->assertSame($expected, $request->getValue());
     }
 
     /**
