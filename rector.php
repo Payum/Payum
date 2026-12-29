@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 use Rector\CodeQuality\Rector\Class_\InlineConstructorDefaultToPropertyRector;
 use Rector\CodeQuality\Rector\FuncCall\ChangeArrayPushToArrayAssignRector;
+use Rector\CodeQuality\Rector\FuncCall\InlineIsAInstanceOfRector;
 use Rector\CodeQuality\Rector\FuncCall\UnwrapSprintfOneArgumentRector;
 use Rector\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector;
 use Rector\CodeQuality\Rector\If_\SimplifyIfReturnBoolRector;
 use Rector\Config\RectorConfig;
+use Rector\DeadCode\Rector\If_\RemoveDeadInstanceOfRector;
+use Rector\Instanceof_\Rector\Ternary\FlipNegatedTernaryInstanceofRector;
 use Rector\Php80\Rector\Class_\ClassPropertyAssignToConstructorPromotionRector;
 use Rector\Php81\Rector\Property\ReadOnlyPropertyRector;
 use Rector\PHPUnit\CodeQuality\Rector\Expression\AssertArrayCastedObjectToAssertSameRector;
@@ -26,8 +29,9 @@ return RectorConfig::configure()
     ])
     ->withImportNames()
     ->withPhpVersion(PhpVersion::PHP_81)
+    ->withPhpSets()
     ->withSets([
-        LevelSetList::UP_TO_PHP_85,
+        LevelSetList::UP_TO_PHP_86,
 
         // PHPUnit
         PHPUnitSetList::COMPOSER_BASED,
@@ -42,6 +46,9 @@ return RectorConfig::configure()
         UnwrapSprintfOneArgumentRector::class,
         InlineConstructorDefaultToPropertyRector::class,
         AddVoidReturnTypeWhereNoReturnRector::class,
+        InlineIsAInstanceOfRector::class,
+        RemoveDeadInstanceOfRector::class,
+        FlipNegatedTernaryInstanceofRector::class,
     ])
     ->withSkip([
         ClassPropertyAssignToConstructorPromotionRector::class,
